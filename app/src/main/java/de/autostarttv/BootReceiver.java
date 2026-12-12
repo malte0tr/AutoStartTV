@@ -3,22 +3,21 @@ package de.autostarttv;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.util.Log;
 
 /**
- * Starts the selected app after the device has booted, and starts the background
- * service that also opens it after standby. Also runs after an app update, so the
- * service keeps running.
+ * Reacts to the device start (and to app updates) and hands the work to {@link WakeService}.
+ *
+ * Important: this receiver returns immediately. The start broadcast is delivered to apps
+ * one after another; holding it during the start delay would hold up every other app on
+ * the device that waits for it (e.g. the TV stick's own start page).
  */
 public class BootReceiver extends BroadcastReceiver {
 
     private static final String TAG = "AutoStartTV";
 
-    /** Several boot actions may arrive; only launch once per boot. */
-    private static long lastLaunchUptime = -1;
+    /** Several start actions may arrive; only handle the first one per start. */
+    private static boolean handledThisBoot;
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -26,33 +25,28 @@ public class BootReceiver extends BroadcastReceiver {
         if (action == null) {
             return;
         }
-        WakeService.sync(context);
         if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
-            return;
-        }
-        Settings settings = new Settings(context);
-        String packageName = settings.getPackage();
-        if (!settings.isReady()) {
+            WakeService.sync(context);
             return;
         }
         synchronized (BootReceiver.class) {
-            if (lastLaunchUptime >= 0) {
+            if (handledThisBoot) {
                 return;
             }
-            lastLaunchUptime = SystemClock.uptimeMillis();
+            handledThisBoot = true;
         }
-
-        Context appContext = context.getApplicationContext();
-        int delayMs = settings.getDelaySeconds() * 1000;
-        PendingResult result = goAsync();
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            try {
-                if (!AppLauncher.launch(appContext, packageName)) {
-                    Log.w(TAG, "Could not start " + packageName);
-                }
-            } finally {
-                result.finish();
-            }
-        }, delayMs);
+        Settings settings = new Settings(context);
+        if (!settings.isReady()) {
+            WakeService.sync(context);
+            return;
+        }
+        if (!settings.beginBootLaunch()) {
+            // The device restarted twice right after AutoStartTV opened the app:
+            // skip this once so the device can start normally.
+            Log.w(TAG, "Unstable starts detected, autostart skipped once");
+            WakeService.sync(context);
+            return;
+        }
+        WakeService.startForBoot(context);
     }
 }

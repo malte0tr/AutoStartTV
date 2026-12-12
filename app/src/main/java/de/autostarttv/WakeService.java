@@ -17,24 +17,29 @@ import android.os.SystemClock;
 import android.util.Log;
 
 /**
- * Runs quietly in the background and opens the chosen app whenever the screen turns on,
- * i.e. when a TV stick wakes from standby. A boot alone does not cover this, because
- * most TV sticks never shut down: "off" only means standby.
+ * Opens the chosen app after the device start (after the set delay) and, if enabled,
+ * whenever the screen turns on, i.e. when a TV stick wakes from standby. A start alone
+ * does not cover this, because most TV sticks never shut down: "off" only means standby.
  *
- * The screen-on event can only be received by a running component, hence this
- * (minimal) foreground service.
+ * The screen-on event can only be received by a running component, and the start delay
+ * must not hold up the start broadcast, hence this (minimal) foreground service.
  */
 public class WakeService extends Service {
 
     private static final String TAG = "AutoStartTV";
     private static final String CHANNEL = "background";
     private static final int NOTIFICATION_ID = 1;
-    /** Ignore screen-on events that follow each other closely. */
+    private static final String ACTION_BOOT = "de.autostarttv.action.BOOT";
+    /** Ignore launches that follow each other closely. */
     private static final long MIN_INTERVAL_MS = 10_000;
+    /** After this time without a new device start, the start counts as stable. */
+    private static final long STABLE_AFTER_MS = 3 * 60_000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable launch = this::launchApp;
+    private final Runnable markStable = this::onStable;
     private long lastLaunch = -MIN_INTERVAL_MS;
+    private boolean bootPending;
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
@@ -47,6 +52,22 @@ public class WakeService extends Service {
             }
         }
     };
+
+    /** Starts the service after the device start; it opens the app after the delay. */
+    static void startForBoot(Context context) {
+        Intent intent = new Intent(context, WakeService.class).setAction(ACTION_BOOT);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (RuntimeException e) {
+            // Fallback: open the app right away without a delay.
+            Log.w(TAG, "Could not start the background service", e);
+            AppLauncher.launch(context, new Settings(context).getPackage());
+        }
+    }
 
     /** Starts or stops the service to match the current settings. */
     static void sync(Context context) {
@@ -71,17 +92,33 @@ public class WakeService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        startInForeground();
-        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
-        filter.addAction(Intent.ACTION_SCREEN_OFF);
-        registerReceiver(screenReceiver, filter);
+        try {
+            startInForeground();
+            IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            registerReceiver(screenReceiver, filter);
+        } catch (RuntimeException e) {
+            // Never let the background service crash the app (e.g. on unusual firmware).
+            Log.w(TAG, "Background service could not start", e);
+            stopSelf();
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Settings settings = new Settings(this);
-        if (!settings.isReady() || !settings.isWakeEnabled()) {
-            stopSelf();
+        if (!settings.isReady()) {
+            stopSelfIfIdle();
+            return START_NOT_STICKY;
+        }
+        if (intent != null && ACTION_BOOT.equals(intent.getAction()) && !bootPending) {
+            bootPending = true;
+            handler.removeCallbacks(launch);
+            handler.postDelayed(launch, settings.getDelaySeconds() * 1000L);
+            handler.postDelayed(markStable, STABLE_AFTER_MS);
+        }
+        if (!settings.isWakeEnabled()) {
+            stopSelfIfIdle();
             return START_NOT_STICKY;
         }
         return START_STICKY;
@@ -90,8 +127,30 @@ public class WakeService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(launch);
-        unregisterReceiver(screenReceiver);
+        handler.removeCallbacks(markStable);
+        try {
+            unregisterReceiver(screenReceiver);
+        } catch (IllegalArgumentException ignored) {
+            // Was not registered.
+        }
         super.onDestroy();
+    }
+
+    /** Stops the service unless it still has to finish the start launch. */
+    private void stopSelfIfIdle() {
+        if (!bootPending) {
+            stopSelf();
+        }
+    }
+
+    /** The device ran for a while after the start: everything is fine. */
+    private void onStable() {
+        bootPending = false;
+        new Settings(this).endBootLaunch();
+        Settings settings = new Settings(this);
+        if (!settings.isReady() || !settings.isWakeEnabled()) {
+            stopSelf();
+        }
     }
 
     @Override
@@ -114,7 +173,11 @@ public class WakeService extends Service {
             return;
         }
         lastLaunch = now;
-        String packageName = new Settings(this).getPackage();
+        Settings settings = new Settings(this);
+        if (!settings.isReady()) {
+            return;
+        }
+        String packageName = settings.getPackage();
         if (!AppLauncher.launch(this, packageName)) {
             Log.w(TAG, "Could not start " + packageName);
         }

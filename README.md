@@ -30,6 +30,10 @@ eine Spalte im Hochformat. Bedienbar mit Fernbedienung und Touch.
   Die meisten TV-Sticks fahren beim Ausschalten nicht herunter, sondern gehen in den Standby.
   Ein kleiner Hintergrunddienst bemerkt das Einschalten und öffnet dann die App.
 
+Sicherung: Startet das Gerät zweimal hintereinander kurz nach dem Öffnen der App neu
+(innerhalb von 3 Minuten), setzt AutoStartTV beim nächsten Start einmal aus. So kann
+eine Ziel-App das Gerät nie am Hochfahren hindern.
+
 Wichtig: AutoStartTV nach der Installation **einmal öffnen** – vorher führt Android
 den Autostart nicht aus. Ab Android 10 ist außerdem „Über anderen Apps einblenden“
 nötig, weil Apps aus dem Hintergrund sonst keine anderen Apps öffnen dürfen.

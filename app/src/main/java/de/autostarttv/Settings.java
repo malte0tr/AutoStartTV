@@ -13,6 +13,10 @@ final class Settings {
     private static final String KEY_PACKAGE = "package";
     private static final String KEY_DELAY = "delay";
     private static final String KEY_WAKE = "wake";
+    private static final String KEY_BOOT_PENDING = "boot_pending";
+    private static final String KEY_UNSTABLE = "unstable_boots";
+    /** After this many quick restarts in a row, the autostart is skipped once. */
+    private static final int MAX_UNSTABLE = 2;
 
     private final Context context;
     private final SharedPreferences prefs;
@@ -37,6 +41,28 @@ final class Settings {
     /** True when autostart is on and an app is chosen. */
     boolean isReady() {
         return isEnabled() && getPackage() != null;
+    }
+
+    /**
+     * Called at device start. Returns false if the device restarted twice in a row
+     * shortly after AutoStartTV opened the app; then the launch is skipped once,
+     * so a problem with the chosen app can never keep the device from starting.
+     */
+    @android.annotation.SuppressLint("ApplySharedPref") // must be saved before a possible crash
+    boolean beginBootLaunch() {
+        int unstable = prefs.getBoolean(KEY_BOOT_PENDING, false)
+                ? prefs.getInt(KEY_UNSTABLE, 0) + 1 : 0;
+        boolean launch = unstable < MAX_UNSTABLE;
+        prefs.edit()
+                .putInt(KEY_UNSTABLE, launch ? unstable : 0)
+                .putBoolean(KEY_BOOT_PENDING, launch)
+                .commit();
+        return launch;
+    }
+
+    /** The device has been running stably since the start. */
+    void endBootLaunch() {
+        prefs.edit().putBoolean(KEY_BOOT_PENDING, false).putInt(KEY_UNSTABLE, 0).apply();
     }
 
     private boolean isTv() {

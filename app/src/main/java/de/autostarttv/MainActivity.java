@@ -57,6 +57,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateViews();
+        // The device is clearly running fine: reset the start safety check.
+        settings.endBootLaunch();
         // Make sure the background service runs (e.g. after it was stopped by the system).
         WakeService.sync(this);
     }
