@@ -2,6 +2,8 @@ package de.autostarttv;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.UserManager;
 
 /** Small wrapper around the stored settings. */
 final class Settings {
@@ -15,6 +17,8 @@ final class Settings {
     private static final String KEY_WAKE = "wake";
     private static final String KEY_BOOT_PENDING = "boot_pending";
     private static final String KEY_UNSTABLE = "unstable_boots";
+    private static final String KEY_HANDLED_BOOT = "handled_boot";
+    private static final String KEY_MIGRATED = "migrated";
     /** After this many quick restarts in a row, the autostart is skipped once. */
     private static final int MAX_UNSTABLE = 2;
 
@@ -23,7 +27,45 @@ final class Settings {
 
     Settings(Context context) {
         this.context = context.getApplicationContext();
-        prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        prefs = storage(this.context).getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    /**
+     * Settings live in device-protected storage, so they can be read at the very
+     * beginning of the device start (before the early start message is answered).
+     * Older versions stored them in normal storage; they are moved over once.
+     */
+    private static Context storage(Context context) {
+        if (Build.VERSION.SDK_INT < 24) {
+            return context;
+        }
+        Context deviceContext = context.createDeviceProtectedStorageContext();
+        SharedPreferences prefs = deviceContext.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_MIGRATED, false)) {
+            UserManager userManager = context.getSystemService(UserManager.class);
+            if (userManager != null && userManager.isUserUnlocked()) {
+                deviceContext.moveSharedPreferencesFrom(context, FILE);
+                deviceContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+                        .edit().putBoolean(KEY_MIGRATED, true).apply();
+            }
+        }
+        return deviceContext;
+    }
+
+    /**
+     * Marks the current device start as handled. Returns false if it was handled
+     * already (the early and the normal start message both arrive).
+     */
+    @android.annotation.SuppressLint("ApplySharedPref") // must be saved right away
+    boolean markBootHandled(int bootCount) {
+        if (bootCount < 0) {
+            return true; // Unknown on old Android versions; the receiver checks itself.
+        }
+        if (prefs.getInt(KEY_HANDLED_BOOT, -1) == bootCount) {
+            return false;
+        }
+        prefs.edit().putInt(KEY_HANDLED_BOOT, bootCount).commit();
+        return true;
     }
 
     /**

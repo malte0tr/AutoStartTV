@@ -7,7 +7,7 @@ plugins {
 
 // Version = versionMajor.versionMinor (Versionsnummer.Zwischennummer).
 val versionMajor = 1
-val versionMinor = 7
+val versionMinor = 8
 
 android {
     namespace = "de.autostarttv"
@@ -17,7 +17,7 @@ android {
         applicationId = "de.autostarttv"
         minSdk = 21
         targetSdk = 35
-        versionCode = 8
+        versionCode = 9
         versionName = "$versionMajor.$versionMinor"
     }
 

@@ -30,6 +30,7 @@ public class WakeService extends Service {
     private static final String CHANNEL = "background";
     private static final int NOTIFICATION_ID = 1;
     private static final String ACTION_BOOT = "de.autostarttv.action.BOOT";
+    private static final String ACTION_TO_FRONT = "de.autostarttv.action.TO_FRONT";
     /** Ignore launches that follow each other closely. */
     private static final long MIN_INTERVAL_MS = 10_000;
     /** After this time without a new device start, the start counts as stable. */
@@ -40,6 +41,9 @@ public class WakeService extends Service {
     private final Runnable markStable = this::onStable;
     private long lastLaunch = -MIN_INTERVAL_MS;
     private boolean bootPending;
+    private boolean stableScheduled;
+    /** A launch is waiting for its delay. */
+    private boolean launchScheduled;
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override
@@ -48,14 +52,18 @@ public class WakeService extends Service {
                 onScreenOn();
             } else {
                 // Screen went off again before the delay ran out: do not launch.
-                handler.removeCallbacks(launch);
+                cancelLaunch();
             }
         }
     };
 
-    /** Starts the service after the device start; it opens the app after the delay. */
-    static void startForBoot(Context context) {
-        Intent intent = new Intent(context, WakeService.class).setAction(ACTION_BOOT);
+    /**
+     * Starts the service after the device start; it opens the app after the delay.
+     * With {@code toFront}, the app was opened already and is only brought to the front.
+     */
+    static void startForBoot(Context context, boolean toFront) {
+        Intent intent = new Intent(context, WakeService.class)
+                .setAction(toFront ? ACTION_TO_FRONT : ACTION_BOOT);
         try {
             if (Build.VERSION.SDK_INT >= 26) {
                 context.startForegroundService(intent);
@@ -111,11 +119,20 @@ public class WakeService extends Service {
             stopSelfIfIdle();
             return START_NOT_STICKY;
         }
-        if (intent != null && ACTION_BOOT.equals(intent.getAction()) && !bootPending) {
+        String action = intent != null ? intent.getAction() : null;
+        if (ACTION_BOOT.equals(action) && !bootPending) {
             bootPending = true;
-            handler.removeCallbacks(launch);
-            handler.postDelayed(launch, settings.getDelaySeconds() * 1000L);
-            handler.postDelayed(markStable, STABLE_AFTER_MS);
+            scheduleLaunch(settings);
+            scheduleStable();
+        } else if (ACTION_TO_FRONT.equals(action)) {
+            if (!launchScheduled) {
+                // Opened already (or not planned in this process): bring it to the front now.
+                // For an app that is already open this only brings its window forward.
+                bootPending = true;
+                openApp(settings);
+                scheduleStable();
+            }
+            // Otherwise the launch is still waiting for its delay and comes anyway.
         }
         if (!settings.isWakeEnabled()) {
             stopSelfIfIdle();
@@ -126,7 +143,7 @@ public class WakeService extends Service {
 
     @Override
     public void onDestroy() {
-        handler.removeCallbacks(launch);
+        cancelLaunch();
         handler.removeCallbacks(markStable);
         try {
             unregisterReceiver(screenReceiver);
@@ -140,6 +157,13 @@ public class WakeService extends Service {
     private void stopSelfIfIdle() {
         if (!bootPending) {
             stopSelf();
+        }
+    }
+
+    private void scheduleStable() {
+        if (!stableScheduled) {
+            stableScheduled = true;
+            handler.postDelayed(markStable, STABLE_AFTER_MS);
         }
     }
 
@@ -163,17 +187,31 @@ public class WakeService extends Service {
         if (!settings.isReady() || !settings.isWakeEnabled()) {
             return;
         }
+        scheduleLaunch(settings);
+    }
+
+    private void scheduleLaunch(Settings settings) {
         handler.removeCallbacks(launch);
         handler.postDelayed(launch, settings.getDelaySeconds() * 1000L);
+        launchScheduled = true;
+    }
+
+    private void cancelLaunch() {
+        handler.removeCallbacks(launch);
+        launchScheduled = false;
     }
 
     private void launchApp() {
+        launchScheduled = false;
         long now = SystemClock.elapsedRealtime();
         if (now - lastLaunch < MIN_INTERVAL_MS) {
             return;
         }
         lastLaunch = now;
-        Settings settings = new Settings(this);
+        openApp(new Settings(this));
+    }
+
+    private void openApp(Settings settings) {
         if (!settings.isReady()) {
             return;
         }

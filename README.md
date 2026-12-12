@@ -25,7 +25,10 @@ eine Spalte im Hochformat. Bedienbar mit Fernbedienung und Touch.
 
 ### Wann öffnet sich die App?
 
-- **Nach einem Neustart** des Geräts.
+- **Nach einem Neustart** des Geräts. AutoStartTV reagiert dabei schon auf die frühe
+  Startmeldung von Android (`LOCKED_BOOT_COMPLETED`), die viel früher ankommt als die
+  normale. Trifft die normale Meldung später ein, holt AutoStartTV die App noch einmal
+  nach vorn, falls die Startseite des Sticks sie überdeckt hat.
 - **Nach dem Einschalten aus dem Standby** (Option *Nach Standby öffnen*).
   Die meisten TV-Sticks fahren beim Ausschalten nicht herunter, sondern gehen in den Standby.
   Ein kleiner Hintergrunddienst bemerkt das Einschalten und öffnet dann die App.
