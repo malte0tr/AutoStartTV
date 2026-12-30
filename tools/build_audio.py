@@ -25,27 +25,36 @@ def tone(hz, d, amps, base_phase=True):
     for h, a in amps: x += a * np.sin(TAU * round(hz * h * d) * q + (rng.uniform(0, TAU) if base_phase else 0))
     return x
 
-# ---------------------------------------------------------------- Ansagen: [(Sprechtext, Anzeigetext), ...]
-LEFT = ('Bitte links aussteigen.',) * 2
+# ---------------------------------------------------------------- Ansagen: [(Sprechtext, Anzeigetext, Pause danach), ...]
+U = 'bitte umsteigen.'
+Z = {'53': 'dreiundfünfzig', '90': 'neunzig', '91': 'einundneunzig', '501': 'fünfhundert-eins', '502': 'fünfhundert-zwei', '503': 'fünfhundert-drei', '504': 'fünfhundert-vier',
+     '635': 'sechshundertfünfunddreißig', '638': 'sechshundertachtunddreißig', 'U13': 'U dreizehn'}
+def P(txt, pause=.5):           # Anzeigetext -> (Sprechtext, Anzeigetext, Pause danach)
+    say = txt
+    for k in sorted(Z, key=len, reverse=True): say = say.replace(k, Z[k])
+    return say, txt, pause
+def N(txt, say=None): return say or txt, txt, .5
+END = [P('Bitte aussteigen.', .35), P('Diese Fahrt endet hier.')]
 ANS = {
- 'gerlingen': [('Gerlingen.',) * 2, LEFT],
- 'siedlung': [('Gerlingen, Siedlung.', 'Gerlingen, Siedlung.')],
- 'breitwiesen': [('Gerlingen, Breitwiesen.', 'Gerlingen, Breitwiesen.')],
- 'giebel': [('Weilimdorf, Giebel.',) * 2, ('Zur Linie U sechzehn bitte umsteigen.', 'Zur Linie U16 bitte umsteigen.')],
- 'salamanderweg': [('Salamanderweg.',) * 2],
- 'bergheimer_hof': [('Bergheimer Hof.',) * 2],
- 'wolfbusch': [('Weilimdorf, Wolfbusch.',) * 2],
- 'rastatter': [('Rastatter Straße.',) * 2],
- 'loewenmarkt': [('Weilimdorf, Löwenmarkt.', 'Weilimdorf, Löwen-Markt.'), ('Zur Linie neunzig bitte umsteigen.', 'Zur Linie 90 bitte umsteigen.')],
- 'landauer': [('Landauer Straße.',) * 2],
- 'pfostenwaeldle': [('Feuerbach, Pfostenwäldle.',) * 2, ('Zur Linie U dreizehn bitte umsteigen.', 'Zur Linie U13 bitte umsteigen.')],
- 'sportpark': [('Sportpark Feuerbach.',) * 2],
- 'foehrich': [('Feuerbach, Föhrich.',) * 2],
- 'wgp': [('Wilhelm-Geiger-Platz.',) * 2],
- 'feuerbach_bf': [('Feuerbach, Bahnhof.', 'Feuerbach Bahnhof.'), ('Zur S-Bahn, und zu den Linien U dreizehn und U sechzehn bitte umsteigen.', 'Zur S-Bahn und zu den Linien U13 und U16 bitte umsteigen.')],
- 'end_gerlingen': [('Endhaltestelle Gerlingen.',) * 2, ('Bitte aussteigen.',) * 2, ('Diese Fahrt endet hier.',) * 2],
- 'verzoegerung': [('Sehr geehrte Fahrgäste.', 'Sehr geehrte Fahrgäste,'), ('Unsere Weiterfahrt verzögert sich um wenige Minuten.', 'unsere Weiterfahrt verzögert sich um wenige Minuten.'), ('Wir bitten um Ihr Verständnis.',) * 2],
- 'zurueck': [('Bitte zurückbleiben.',) * 2]}
+ 'gerlingen': [N('Gerlingen.'), P('Zu den Linien 635 und 638 ' + U), P('Bitte links aussteigen.')],
+ 'siedlung': [N('Gerlingen, Siedlung.'), P('Zur Linie 635 ' + U)],
+ 'breitwiesen': [N('Breitwiesen.')],
+ 'giebel': [N('Giebel.'), P('Zur Linie 90 ' + U)],
+ 'salamanderweg': [N('Salamanderweg.'), P('An der Haltestelle Ernst-Reuter-Platz besteht Anschluss zur Linie 90.')],
+ 'bergheimer_hof': [N('Bergheimer Hof.')],
+ 'wolfbusch': [N('Wolfbusch.')],
+ 'rastatter': [N('Rastatter Straße.')],
+ 'loewenmarkt': [N('Weilimdorf, Löwen-Markt.', 'Weilimdorf, Löwenmarkt.'), P('Zur Linie 90 ' + U)],
+ 'landauer': [N('Landauer Straße.')],
+ 'pfostenwaeldle': [N('Feuerbach, Pfostenwäldle.'), P('Zur Linie U13 ' + U)],
+ 'sportpark': [N('Sportpark Feuerbach.')],
+ 'foehrich': [N('Föhrich.'), P('Zur Linie 91 ' + U)],
+ 'wgp': [N('Wilhelm-Geiger-Platz.'), P('Zur Linie 91 ' + U)],
+ 'feuerbach_bf': [N('Feuerbach Bahnhof.', 'Feuerbach, Bahnhof.'), P('Zur S-Bahn und zu den Linien 53, 91, 501, 502, 503 und 504 ' + U)],
+ 'end_gerlingen': [N('Endhaltestelle Gerlingen.', 'Endhaltestelle, Gerlingen.'), P('Zu den Linien 635 und 638 ' + U, 1.2)] + END,
+ 'end_feuerbach_bf': [N('Endhaltestelle Feuerbach Bahnhof.', 'Endhaltestelle, Feuerbach, Bahnhof.'), P('Zur S-Bahn und zu den Linien 53, 91, 501, 502, 503 und 504 ' + U, 1.0)] + END + [P('Zur Weiterfahrt in Richtung Stadtmitte nutzen Sie bitte die S-Bahnen.')],
+ 'verzoegerung': [N('Sehr geehrte Fahrgäste,', 'Sehr geehrte Fahrgäste.'), N('unsere Weiterfahrt verzögert sich um wenige Minuten.', 'Unsere Weiterfahrt verzögert sich um wenige Minuten.'), N('Wir bitten um Ihr Verständnis.')],
+ 'zurueck': [N('Bitte zurückbleiben.')]}
 def speech(voice, asr=None, only=None):
     """Je Textteil mehrere Sprechproben. Mit asr (Ordner sherpa-onnx-whisper-small) gewinnt die am besten
     erkannte Probe, sonst die mittlere Laenge."""
@@ -57,32 +66,36 @@ def speech(voice, asr=None, only=None):
         r_ = sherpa_onnx.OfflineRecognizer.from_whisper(encoder=asr + '/small-encoder.int8.onnx', decoder=asr + '/small-decoder.int8.onnx', tokens=asr + '/small-tokens.txt', language='de', num_threads=1)
         def rec(x):
             q = r_.create_stream(); q.accept_waveform(16000, np.concatenate([np.zeros(5000), x, np.zeros(9000)]).astype('f')); r_.decode_stream(q); return q.result.text
-    norm = lambda s: re.sub('[^a-zäöüß0-9]', '', s.lower().replace('dreizehn', '13').replace('sechzehn', '16').replace('neunzig', '90'))
+    def P2(s):
+        for k in sorted(Z, key=lambda k: -len(Z[k])): s = s.replace(Z[k].lower(), k.lower())
+        return s
+    norm = lambda s: re.sub('[^a-zäöüß0-9]', '', P2(s.lower()))
     def synth(s, ls, carrier):
-        cfg = SynthesisConfig(length_scale=ls, noise_scale=.45, noise_w_scale=.5); txt = 'Die Haltestelle heißt, ' + s if carrier else s
+        cfg = SynthesisConfig(length_scale=ls, noise_scale=.45, noise_w_scale=.5); txt = 'Wir fahren jetzt weiter nach, ' + s if carrier else s
         # NFC: espeak liefert "c"+Cedille, das Modell kennt nur das zusammengesetzte "ç"
-        ph = [list(unicodedata.normalize('NFC', ''.join(q))) for q in v.phonemize(txt)]
+        ph = [list(unicodedata.normalize('NFC', ''.join(q)).replace('hˌalt', 'hˌɑːlt').replace('hˈalt', 'hˈɑːlt')) for q in v.phonemize(txt)]      # sonst klingt "halt" wie "heit"
         miss = {c for q in ph for c in q if c not in v.config.phoneme_id_map}; assert not miss, miss
         y = [v.phoneme_ids_to_audio(v.phonemes_to_ids(q), cfg) for q in ph]
         y = np.concatenate([a[0] if isinstance(a, tuple) else a for a in y])
+        full = y
         if carrier:             # an der Kommapause trennen
-            w = 160; e = np.sqrt(np.mean(y[:len(y) // w * w].reshape(-1, w) ** 2, 1)); q = e < .02 * e.max(); best = (0, 0); i = int(.7 * sr / w)
+            w = 160; e = np.sqrt(np.mean(y[:len(y) // w * w].reshape(-1, w) ** 2, 1)); q = e < .02 * e.max(); best = (0, 0); i = int(.9 * sr / w)
             while i < len(q) - 25:
                 j = i
                 while j < len(q) and q[j]: j += 1
                 if j - i > best[0]: best = (j - i, j)
                 i = max(j, i + 1)
-            if best[0] < 7: return None
+            if best[0] < 4: return None
             y = y[max(0, best[1] * w - 400):]
         g = np.abs(y) > .015 * np.abs(y).max()
-        return y[max(0, np.argmax(g) - 300):len(g) - np.argmax(g[::-1]) + 900]
+        return y[max(0, np.argmax(g) - 300):len(g) - np.argmax(g[::-1]) + 900], full
     def hf(y):                  # 20-ms-Rahmen: Pegel, Zischanteil
         h = sosfilt(butter(4, 2600, 'high', fs=sr, output='sos'), y); f = lambda q: np.sqrt((q[:len(q) // 320 * 320].reshape(-1, 320) ** 2).mean(1)); return f(y), f(h)
     def ich_laut():
         """[ç] derselben Stimme aus "nicht": das Modell verschluckt ihn am Satzende"""
         best = np.zeros(0)
         for _ in range(8):
-            y = synth('Ich möchte nicht, wirklich wichtig.', 1.25, False); r, h = hf(y); q = (h > .012) & (h > .55 * r); i = 0
+            y = synth('Ich möchte nicht, wirklich wichtig.', 1.25, False)[0]; r, h = hf(y); q = (h > .012) & (h > .55 * r); i = 0
             while i < len(q):
                 j = i
                 while j < len(q) and q[j]: j += 1
@@ -98,10 +111,12 @@ def speech(voice, asr=None, only=None):
     def say(s):
         takes = []
         for ls in (1.08, 1.16, 1.25) * (6 if rec else 2):
-            for carrier in ((False, True) if len(s) < 30 and rec else (False,)):
-                y = synth(s, ls, carrier)
-                if y is None or len(y) < .45 * sr: continue
-                score = difflib.SequenceMatcher(None, norm(s), norm(rec(y))).ratio() if rec else 0
+            for carrier in (len(s) < 24 and 'itte' not in s,):       # Einzelnamen nur im Satz: allein verschluckt das Modell sie
+                r = synth(s, ls, carrier)
+                if r is None or len(r[0]) < .45 * sr: continue
+                y, full = r; score = 0
+                if rec:         # Trägersatz als Ganzes erkennen, nur das Ende vergleichen
+                    a, b = norm(s), norm(rec(full)); score = difflib.SequenceMatcher(None, a, b[-len(a):] if carrier else b).ratio()
                 takes.append((score, len(y), y))
                 if score >= .999: break
             if takes and takes[-1][0] >= .999: break
@@ -113,9 +128,9 @@ def speech(voice, asr=None, only=None):
         return x / np.sqrt(np.mean(x[np.abs(x) > .05 * np.abs(x).max()] ** 2))
     for k, parts in ANS.items():
         if only and k not in only: continue
-        x = np.concatenate([np.concatenate([say(a), np.zeros(int(.5 * SR))]) for a, _ in parts])
+        x = np.concatenate([np.concatenate([say(a), np.zeros(int(q * SR))]) for a, _, q in parts])
         save(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k, np.tanh(x * .2), .9); print(k, round(len(x) / SR, 2), 's', flush=True)
-json.dump({(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k): ' '.join(b for _, b in p) for k, p in ANS.items()}, open(os.path.join(ROOT, 'data', 'ansagen.json'), 'w'), ensure_ascii=False, indent=1)
+json.dump({(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k): ' '.join(b for _, b, _ in p) for k, p in ANS.items()}, open(os.path.join(ROOT, 'data', 'ansagen.json'), 'w'), ensure_ascii=False, indent=1)
 
 # ---------------------------------------------------------------- Geraeusche
 def modes(d, fs, dec, amps):

@@ -27,7 +27,7 @@ static func run(route: Dictionary) -> int:
 				if not ResourceLoader.exists("res://audio/%s.wav" % q): miss.append("DATEI " + q)
 				if not texts.has(q): miss.append("TEXT " + q)
 			for i in sim.stations.size():       # "links aussteigen" genau dort, wo der Bahnsteig links liegt
-				if i == sim.stations.size() - 1 and not east: continue
+				if i == sim.stations.size() - 1: continue       # Endhalt hat eigenen Text
 				if (sim.stations[i].side == "l") != (texts[sim.announcement(i)] as String).contains("links aussteigen"): miss.append("SEITE " + sim.stations[i].name)
 			var ok: bool = sim.finished and miss.is_empty() and bad.is_empty() and sim.stats.stops == 14
 			print("%s %d Einheit(en): %s  Zeit %d:%02d  Halte %d  Abw. %.2f m  vmax %d  Punkte %d  spaet %d s  Fehler %s %s" % ["Ost " if east else "West", units, "OK" if ok else "FEHLER", int(t) / 60, int(t) % 60, sim.stats.stops, sim.stats.dev / 14.0, int(vmax), sim.score, int(sim.stats.late), miss, bad])
@@ -65,5 +65,7 @@ static func run(route: Dictionary) -> int:
 	bad.set_value("tasten", "power", "kaputt")
 	Keys.load_cfg(bad)
 	err |= chk.call("Beschaedigte Belegung faellt auf Voreinstellung zurueck", Keys.map.power == KEY_W)
+	err |= chk.call("Schriften werden geteilt (Grafikspeicher)", UI.font(700) == UI.font(700))
+	err |= chk.call("Linien am Schild Feuerbach Bahnhof", Stations.lines("Feuerbach Bahnhof", true).size() == 3 and Stations.lines("Gerlingen", true).size() == 1)
 	print("SELBSTTEST ", "BESTANDEN" if err == 0 else "FEHLGESCHLAGEN")
 	return err

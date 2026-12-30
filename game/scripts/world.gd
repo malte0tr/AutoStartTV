@@ -22,6 +22,7 @@ var carlist := []
 var lampmat: StandardMaterial3D
 var _opp: TrackPath
 var _t := 0.0
+var halts: Stations
 
 const SKY := {"tag": [Color("3f77b8"), Color("b9cbd8"), 1.05, 0.5, Vector3(-46, 35, 0), Color(1, 0.96, 0.88), 0.0],
 	"abend": [Color("3a4a78"), Color("e8a56c"), 0.85, 0.42, Vector3(-9, 62, 0), Color(1, 0.68, 0.42), 0.45],
@@ -106,6 +107,7 @@ func _environment(tod: String, weather: String) -> void:
 
 func update(dt: float, cam: Vector3, tunnel: bool) -> void:
 	_t += dt
+	halts.tick(sim.time)
 	tun = move_toward(tun, 1.0 if tunnel else 0.0, dt * 1.6)
 	env.ambient_light_energy = lerpf(day_ambient, 0.42, tun)
 	sun.light_energy = day_sun * (1.0 - tun)
@@ -265,7 +267,7 @@ func _instances() -> void:
 	if detail >= 1.0: _chunks(_grass(), rd.call("grass"), 95.0)
 	var sl := BoxMesh.new()
 	sl.size = Vector3(2.4, 0.12, 0.25)
-	sl.material = _std(Color(0.5, 0.49, 0.46), 0.95)
+	sl.material = _std(Color(0.37, 0.315, 0.265), 0.95)
 	_chunks(sl, rd.call("sleeper"), 160.0)
 	# Strassenlaternen
 	lampmat = _std(Color(1, 0.82, 0.55), 0.5, night * 3.5)
@@ -282,16 +284,26 @@ func _instances() -> void:
 	_chunks(tl, rd.call("tunnel_lamp"), 500.0)
 	# Fahrleitungsmasten mit Auslegern ueber beide Gleise
 	var a: PackedFloat32Array = d.mast
-	var mast := _std(Color("5c6a62"), 0.7)
+	var mast := _std(Color("949c9a"), 0.6)
+	var tube := _std(Color("b9bfc0"), 0.4)
+	var iso := _std(Color("6b2f22"), 0.5)
 	for i in range(0, a.size(), 7):
 		var mb := MB.new()
 		var er := a[i + 3]; var gp := a[i + 5]
-		mb.box(mast, Vector3(-0.1, -1.0, -0.1), Vector3(0.1, 6.9, 0.1))
-		mb.bar(mast, Vector3(0, 6.1, 0), Vector3(gp - er - 0.6, 6.1, 0), 0.045)
-		mb.bar(mast, Vector3(0, 6.85, 0), Vector3((gp - er) * 0.6, 6.1, 0), 0.02)
+		# Mittelmast, wo der Gleisabstand es zulaesst, sonst Seitenmast
+		var mx := gp * 0.5 - er if -gp >= 3.4 else 0.0
+		mb.cyl(mast, Vector3(mx, -1.0, 0), Vector3(mx, 7.0, 0), 0.13, 8, true)
 		for q in [-er, gp - er]:
-			mb.bar(mast, Vector3(q, 6.1, 0), Vector3(q, 5.35, 0), 0.02)
-			mb.bar(mast, Vector3(q, 5.35, 0), Vector3(q, 5.0, 0), 0.012)
+			var dr := signf(q - mx); var x1 := mx + dr * 0.13; var x2: float = q + dr * 0.25
+			mb.bar(iso, Vector3(x1, 6.55, 0), Vector3(x1 + dr * 0.32, 6.55, 0), 0.045)
+			mb.bar(tube, Vector3(x1 + dr * 0.32, 6.55, 0), Vector3(x2, 6.55, 0), 0.028)      # Spitzenrohr
+			mb.bar(iso, Vector3(x1, 5.25, 0), Vector3(x1 + dr * 0.25, 5.25 + 0.25 * 1.3 / maxf(absf(x2 - x1), 0.5), 0), 0.045)
+			mb.bar(tube, Vector3(x1 + dr * 0.2, 5.4, 0), Vector3(x2, 6.55, 0), 0.035)          # Schraegrohr
+			var x3 := lerpf(x1, x2, 0.45)
+			mb.bar(tube, Vector3(x3, lerpf(5.3, 6.55, 0.45), 0), Vector3(q - dr * 0.1, 5.45, 0), 0.02)
+			mb.bar(tube, Vector3(q - dr * 0.9, 5.4, 0), Vector3(q, 5.02, 0), 0.013)       # Seitenhalter
+			mb.bar(iso, Vector3(q, 6.55, 0), Vector3(q, 6.35, 0), 0.02)
+			mb.bar(iso, Vector3(q, 6.35, 0), Vector3(q, 5.02, 0), 0.006)
 		var n := mb.node()
 		n.transform = Transform3D(Basis(Vector3.UP, a[i + 6]), Vector3(a[i], a[i + 1], a[i + 2]))
 		n.visibility_range_end = 420.0
@@ -304,24 +316,29 @@ func _signals() -> void:
 		n.transform = sim.path.xf(g.s, 2.25)
 		add_child(n)
 		var b := MB.new()
-		var bk := _std(Color(0.05, 0.05, 0.06))
-		b.bar(_std(Color("70777a")), Vector3(0, -0.7, 0), Vector3(0, 2.6, 0), 0.05)
-		b.box(bk, Vector3(-0.2, 2.45, -0.12), Vector3(0.2, 3.35, 0.0))
+		var bk := _std(Color(0.04, 0.04, 0.045), 0.7)
+		var lens := _std(Color(0.10, 0.10, 0.11), 0.2)
+		b.cyl(_std(Color("8b9194")), Vector3(0, -0.7, -0.1), Vector3(0, 3.7, -0.1), 0.055, 8, false)
+		b.box(bk, Vector3(-0.17, 2.45, -0.14), Vector3(0.17, 3.65, 0.0))
+		for y in 4:
+			b.cyl(lens, Vector3(0, 2.61 + y * 0.29, -0.01), Vector3(0, 2.61 + y * 0.29, 0.008), 0.105, 16)
+			for k in 7:       # Schute
+				var t0 := PI * k / 7; var t1 := PI * (k + 1) / 7
+				var c0 := Vector3(cos(t0) * 0.125, 2.61 + y * 0.29 + sin(t0) * 0.125, 0); var c1 := Vector3(cos(t1) * 0.125, 2.61 + y * 0.29 + sin(t1) * 0.125, 0)
+				b.quad(bk, c0, c1, c1 + Vector3(0, 0, 0.14), c0 + Vector3(0, 0, 0.14), Vector3(0, 2.61 + y * 0.29, 0.05))
+				b.quad(bk, c0, c1, c1 + Vector3(0, 0, 0.14), c0 + Vector3(0, 0, 0.14), Vector3(0, 9, 0.05))
+		for k in 8: b.box(bk if k % 2 else _std(Color(0.9, 0.9, 0.88)), Vector3(0.08, 1.75 + k * 0.085, -0.1), Vector3(0.19, 1.835 + k * 0.085, -0.08))
+		b.box(_std(Color("b8bcbe")), Vector3(-0.17, 0.75, -0.2), Vector3(0.17, 1.3, 0.0))
+		b.box(_std(Color("b02020")), Vector3(-0.1, 2.2, -0.05), Vector3(0.07, 2.4, -0.03))
 		n.add_child(b.node())
-		var mk := func(lo: Vector3, hi: Vector3, c: Color) -> MeshInstance3D:
+		var mk := func(y: float, c: Color) -> MeshInstance3D:
 			var q := MB.new()
-			q.box(_std(c, 0.5, 3.0), lo, hi)
+			q.cyl(_std(c, 0.5, 3.2), Vector3(0, y, 0.0), Vector3(0, y, 0.014), 0.1, 16)
 			var o := q.node()
 			n.add_child(o)
 			return o
-		var tun_sig: bool = sim.in_tunnel(g.s)
-		var stop: MeshInstance3D; var go: MeshInstance3D
-		if tun_sig:       # Lichtsignal H0/H1
-			stop = mk.call(Vector3(-0.09, 2.6, 0.0), Vector3(0.09, 2.78, 0.03), Color(1, 0.05, 0.03))
-			go = mk.call(Vector3(-0.09, 2.95, 0.0), Vector3(0.09, 3.13, 0.03), Color(0.1, 1, 0.35))
-		else:             # Balkensignal F0/F1
-			stop = mk.call(Vector3(-0.14, 2.62, 0.0), Vector3(0.14, 2.69, 0.03), Color(1, 1, 1))
-			go = mk.call(Vector3(-0.035, 2.88, 0.0), Vector3(0.035, 3.18, 0.03), Color(1, 1, 1))
+		var stop: MeshInstance3D = mk.call(2.90, Color(1, 0.05, 0.03))
+		var go: MeshInstance3D = mk.call(2.61, Color(0.08, 1, 0.35))
 		go.visible = false
 		g.node_stop = stop
 		g.node_go = go
@@ -345,9 +362,7 @@ func _label(p: Transform3D, txt: String, size: int, px: float, col: Color, par: 
 	return l
 
 func _signs() -> void:
-	var white := _std(Color(0.93, 0.93, 0.9), 0.7, 0.0)
 	var post := _std(Color("70777a"))
-	var blue := _std(Color("0c4da2"), 0.6, 0.25 + night * 0.5)
 	for l in sim.limits:
 		if l[0] > 30.0:
 			var n := Node3D.new()
@@ -359,61 +374,14 @@ func _signs() -> void:
 			n.add_child(b.node())
 			_label(Transform3D(Basis.IDENTITY, Vector3(0, 2.0, 0.012)), str(int(l[1] / 10)), 96, 0.0042, Color(0.05, 0.05, 0.05), n)
 	# Bahnsteigausstattung fuer beide Richtungen
+	halts = Stations.new(self)
+	if route.has("landmark"): halts.bahnhof(route.landmark)
 	for dn in ["east", "west"]:
 		var p: TrackPath = sim.path if (dn == "east") == sim.east else TrackPath.new(route[dn])
 		if (dn == "east") != sim.east: _opp = p
+		halts.build(dn, p, route[dn].stations, route[dn].tunnel)
 		for st in route[dn].stations:
 			var sg := 1.0 if st.side == "r" else -1.0
-			var far: float = 1.42 + st.far
-			for k in 4:       # Stationsschilder
-				var u: float = lerpf(st.a + 9.0, st.b - 9.0, k / 3.0)
-				var t := p.xf(u, sg * (far - 0.35), 0.96)
-				var n := Node3D.new()
-				n.transform = t
-				add_child(n)
-				var m := MB.new()
-				for z in [-1.2, 1.2]: m.bar(post, Vector3(0, 0, z), Vector3(0, 2.65, z), 0.03)
-				m.box(blue, Vector3(-0.03, 2.05, -1.55), Vector3(0.03, 2.6, 1.55))
-				m.box(_std(UI.LINE, 0.5, 0.3), Vector3(-0.032, 1.99, -1.55), Vector3(0.032, 2.05, 1.55))
-				n.add_child(m.node())
-				m = MB.new()
-				m.box(_std(UI.LINE, 0.5, 0.3 + night * 0.6), Vector3(-0.035, 2.66, -1.55), Vector3(0.035, 2.98, -0.75))
-				n.add_child(m.node())
-				for f in [-1.0, 1.0]: _label(Transform3D(Basis(Vector3.UP, f * PI / 2), Vector3(f * 0.04, 2.82, -1.15)), "U6", 96, 0.0026, Color.WHITE, n)
-				for f in [-1.0, 1.0]: _label(Transform3D(Basis(Vector3.UP, f * PI / 2), Vector3(f * 0.035, 2.325, 0)), st.name, 96 if st.name.length() < 16 else 72, 0.0028, Color.WHITE, n)
-			var frame := _std(Color("4d555a"), 0.6)
-			var glass := DT8Car.mat("glass")
-			if st.roof:       # Wartehallen
-				for k in [0.3, 0.7]:
-					var n := Node3D.new()
-					n.transform = p.xf(lerpf(st.a, st.b, k), sg * (far - 0.15), 0.96)
-					n.scale.x = sg
-					add_child(n)
-					var m := MB.new()
-					for z in [-4.0, -1.35, 1.35, 4.0]: m.box(frame, Vector3(-0.06, 0, z - 0.05), Vector3(0.04, 2.6, z + 0.05))
-					m.quad(glass, Vector3(0, 0.3, -4), Vector3(0, 0.3, 4), Vector3(0, 2.4, 4), Vector3(0, 2.4, -4), Vector3(9, 1, 0))
-					m.box(frame, Vector3(-2.0, 2.58, -4.4), Vector3(0.1, 2.7, 4.4))
-					m.box(_std(Color("8a5a34"), 0.8), Vector3(-0.6, 0.42, -2.6), Vector3(-0.15, 0.48, -0.4))
-					m.box(lampmat, Vector3(-1.1, 2.54, -3.6), Vector3(-0.95, 2.58, 3.6))
-					n.add_child(m.node())
-			else:
-				var lm := _std(Color(1, 0.97, 0.88), 0.5, 2.0)
-				for k in 10:
-					var m := MB.new()
-					m.box(lm, Vector3(-0.08, 4.2, -2.6), Vector3(0.08, 4.28, 2.6))
-					var n := m.node()
-					n.transform = p.xf(lerpf(st.a + 4, st.b - 4, k / 9.0), sg * 2.6, 0.96)
-					add_child(n)
-					n.visibility_range_end = 400.0
-					if k % 3 == 1:
-						var o := OmniLight3D.new()
-						o.omni_range = 16.0
-						o.light_energy = 1.4
-						o.light_color = Color(1, 0.96, 0.88)
-						o.position = Vector3(0, 3.6, 0)
-						o.distance_fade_enabled = true
-						o.distance_fade_begin = 110.0
-						n.add_child(o)
 			if night > 0.2 and st.roof:       # Bahnsteiglicht im Freien
 				for k in 4:
 					var o := OmniLight3D.new()

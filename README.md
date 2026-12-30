@@ -7,7 +7,7 @@ Fahrzeug **DT 8.4**, für Fedora Linux (x86_64). Kein offizielles Produkt der St
 
 ### Installieren
 
-    sudo dnf install ./u6-stadtbahnsimulator-1.1.0-1.x86_64.rpm
+    sudo dnf install ./u6-stadtbahnsimulator-1.2.0-1.x86_64.rpm
     u6-stadtbahnsimulator
 
 Bitte `dnf` verwenden: Das Paket ist nicht signiert, neuere Fedora-Versionen lehnen es mit `rpm -i` ab.
@@ -26,13 +26,15 @@ Nötig ist eine Grafikkarte mit OpenGL 3.3. Läuft es ruckelig: im Hauptmenü *G
 | N / Z / M | Haltestellenansage / „Bitte zurückbleiben“ / „Verzögerung“ |
 | 1 2 3 4, C | Führerstand, außen, Fahrgastraum, Strecke; nächste Kamera |
 | ← / →, rechte Maustaste, Mausrad | Umsehen, Zoom |
-| F1 / F2 / F5 / F11 | Hilfe / Anzeigen / Autopilot / Vollbild |
-| P / Esc | Pause / Pause, nochmals: Hauptmenü |
+| F1 / F2 / F5 / F11 | Bedienschild auf und zu / Anzeigen / Autopilot / Vollbild |
+| P / Esc | Pause / Bedienschild schließen, dann Pause, dann Hauptmenü |
+
+Das Bedienschild lässt sich auch mit der Maus schließen (*✕ Schließen*) und oben über *Bedienung (F1)* wieder öffnen; die Wahl bleibt gespeichert.
 
 Alle Tasten außer 1–4, ↑/↓, Esc und den F-Tasten lassen sich im Hauptmenü unter *Tastatur* umbelegen, die Lautstärken unter *Ton und Bild* einzeln regeln.
 
 Ablauf an der Haltestelle: an der Tafel **H** halten, Türen auf der Bahnsteigseite öffnen, Fahrgastwechsel abwarten,
-Türen schließen, Fahrtsignal (senkrechter Balken, im Tunnel grün) abwarten, abfahren. Punkte gibt es für genaues Halten und
+Türen schließen, grünes Fahrtsignal abwarten, abfahren. Punkte gibt es für genaues Halten und
 Pünktlichkeit, Abzüge für zu hohe Geschwindigkeit, Gefahrenbremsungen, ausgelassene Halte und überfahrene Haltsignale.
 
 ### Woher die Daten stammen
@@ -48,11 +50,12 @@ Pünktlichkeit, Abzüge für zu hohe Geschwindigkeit, Gefahrenbremsungen, ausgel
 und lässt sich in Google Earth öffnen, um die Lage mit dem Luftbild zu vergleichen.
 
 **Angenommen statt belegt** sind: zulässige Geschwindigkeiten (aus Bogenradien berechnet), Signalstandorte, Fahrplan,
-Tunneltiefen, Fahrzeugmasse, Beschleunigungen, Fassaden, Aussehen von Führerstand und Innenraum sowie der Wortlaut der Ansagen.
+Tunneltiefen, Fahrzeugmasse, Beschleunigungen, Fassaden und Aussehen des Führerstands.
 Bei Breitwiesen, Sportpark Feuerbach und Gerlingen fehlen Bahnsteige in den Kartendaten; ihre Lage folgt den Haltepunkten.
-Ebenso angenommen: die Umsteigelinien in den Ansagen und der genaue Lila-Ton der Linie.
+Fahrzeug, Innenraum, Haltestellen und das Empfangsgebäude Feuerbach sind nach Fotos frei nachgebaut; die Fotos selbst sind nicht enthalten.
+Auf den Stadtbahn-Schildern angenommen: U13 ab Pfostenwäldle (Richtung Hedelfingen), U16 ab Giebel (Richtung Fellbach) und die genauen Farbtöne.
 
-Die Ansagen folgen dem Aufbau der SSB-Ansagen (Name, Umstieg, „Bitte links aussteigen“ nur bei Ausstieg links), gesprochen von
+Die Ansagen folgen dem Aufbau der SSB-Ansagen (Name, Umstieg, „Bitte links aussteigen“ nur bei Ausstieg links, eigene Texte an beiden Endhaltestellen), gesprochen von
 einer freien Computerstimme, nicht von der Originalstimme. Alle Geräusche sind synthetisch. Eigene Aufnahmen, an denen man die Rechte hat,
 ersetzen einzelne Ansagen, wenn sie als `ans_<halt>.ogg` oder `.wav` in `~/.local/share/u6-stadtbahnsimulator/ansagen/` liegen;
 die Schlüssel stehen in `game/data/ansagen.json`.
@@ -66,7 +69,7 @@ die Schlüssel stehen in `game/data/ansagen.json`.
 |---|---|
 | `geodata/` | Kartenausschnitt und Höhenkacheln |
 | `tools/` | Trassierung, Weltgenerator, Audioerzeugung, Build |
-| `game/` | Godot-4.5-Projekt (`scripts/sim.gd` Fahrdynamik, `dt8.gd` Fahrzeugmodell, `world.gd` Umgebung) |
+| `game/` | Godot-4.5-Projekt (`scripts/sim.gd` Fahrdynamik, `dt8.gd` Fahrzeugmodell, `world.gd` Umgebung, `stations.gd` Haltestellen) |
 | `packaging/` | RPM-Spec, Startmenüeintrag, Lizenzen |
 
 `u6-stadtbahnsimulator --headless -- --selftest` fährt beide Richtungen im Zeitraffer ab und prüft Halte, Ansagen und

@@ -19,7 +19,7 @@ const PASS_KG := 75.0
 
 const KEYS := {"Gerlingen": "gerlingen", "Gerlingen Siedlung": "siedlung", "Breitwiesen": "breitwiesen", "Giebel": "giebel",
 	"Salamanderweg": "salamanderweg", "Bergheimer Hof": "bergheimer_hof", "Wolfbusch": "wolfbusch", "Rastatter Straße": "rastatter",
-	"Löwen-Markt": "loewenmarkt", "Landauer Straße": "landauer", "Feuerbach Pfostenwäldle": "pfostenwaeldle", "Sportpark Feuerbach": "sportpark",
+	"Weilimdorf Löwen-Markt": "loewenmarkt", "Landauer Straße": "landauer", "Feuerbach Pfostenwäldle": "pfostenwaeldle", "Sportpark Feuerbach": "sportpark",
 	"Föhrich": "foehrich", "Wilhelm-Geiger-Platz": "wgp", "Feuerbach Bahnhof": "feuerbach_bf"}
 
 var path: TrackPath
@@ -310,7 +310,7 @@ func _stations(dt: float) -> void:
 		event.emit("announce", announcement(idx))
 
 func announcement(i: int) -> String:
-	return "ans_end_gerlingen" if i == stations.size() - 1 and not east else "ans_" + KEYS[stations[i].name]
+	return ("ans_end_" if i == stations.size() - 1 else "ans_") + KEYS[stations[i].name]
 
 func _rate(dt: float) -> void:
 	var over := v * 3.6 - limit_now()

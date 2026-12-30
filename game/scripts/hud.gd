@@ -11,6 +11,9 @@ var subtitle := ""
 var paused := false
 var f: Font
 var fb: Font
+var _open: Button
+var _close: Button
+signal help_toggled
 const Y := UI.LIGHT
 const PANEL := UI.PANEL
 const DIM := UI.DIM
@@ -20,6 +23,13 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	f = UI.font()
 	fb = UI.font(700)
+	theme = UI.theme()
+	_open = UI.button(self, "", func() -> void: help_toggled.emit(), 190, 34)
+	_close = UI.button(self, "✕  Schließen", func() -> void: help_toggled.emit(), 150, 36)
+	for b in [_open, _close]:
+		b.focus_mode = Control.FOCUS_NONE       # Leertaste bleibt Gefahrenbremse
+		b.add_theme_font_size_override("font_size", 16)
+	UI.primary(_close)
 
 func say(t: String) -> void:
 	msg = t
@@ -29,7 +39,16 @@ func _process(dt: float) -> void:
 	msg_t -= dt
 	for p in pts: p[1] -= dt
 	pts = pts.filter(func(p: Array) -> bool: return p[1] > 0.0)
+	_close.visible = show_help and not paused
+	_open.visible = not paused
+	_open.text = "Bedienung aus  (F1)" if show_help else "Bedienung  (F1)"
+	_open.position = Vector2(498, 16)
+	_close.position = _help_rect(size).position + Vector2(800 - 166, 12)
 	queue_redraw()
+
+func _help_rect(sz: Vector2) -> Rect2:
+	var rows := int(ceil((Keys.LIST.size() + 6) / 2.0))
+	return Rect2(sz.x / 2 - 400, 170, 800, rows * 27 + 84)
 
 func _t(p: Vector2, s: String, size: int, c := Color.WHITE, bold := false, al := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
 	draw_string(fb if bold else f, p, s, al, w, size, c)
@@ -117,8 +136,8 @@ func _draw() -> void:
 	if not g.is_empty() and g.s - sim.s < 400.0:
 		_t(Vector2(x, yy + 76), "Signal in %d m" % maxi(0, int(g.s - sim.s)), 13, DIM)
 		draw_rect(Rect2(x, yy + 82, 32, 32), Color.BLACK)
-		if g.go: draw_rect(Rect2(x + 14, yy + 86, 4, 24), Color.WHITE)
-		else: draw_rect(Rect2(x + 4, yy + 96, 24, 4), Color.WHITE)
+		draw_circle(Vector2(x + 16, yy + 90), 6, Color("ff3a2a") if not g.go else Color(0.2, 0.2, 0.2))
+		draw_circle(Vector2(x + 16, yy + 106), 6, Color("35e070") if g.go else Color(0.2, 0.2, 0.2))
 		_t(Vector2(x + 42, yy + 105), "Fahrt" if g.go else "Halt", 17, Color("6fdc8c") if g.go else Color("ff6a50"), true)
 	_t(Vector2(x, yy + 140), "Türen", 13, DIM)
 	for k in [["l", 0.0], ["r", 78.0]]:
@@ -167,12 +186,12 @@ func _hint(st: Dictionary, d: float) -> String:
 func _help(sz: Vector2) -> void:
 	var l := []
 	for a in Keys.LIST: l.append([Keys.name_of(a[0]), a[1]])
-	l.append_array([["1 – 4", "Kamera direkt wählen"], ["Maus rechts / Rad", "Umsehen / Zoom"], ["F5", "Autopilot"], ["F2 / F11", "Anzeigen / Vollbild"], ["Esc", "Pause, nochmals: Hauptmenü"], ["F1", "Diese Hilfe"]])
+	l.append_array([["1 – 4", "Kamera direkt wählen"], ["Maus r. / Rad", "Umsehen / Zoom"], ["F5", "Autopilot"], ["F2 / F11", "Anzeigen / Vollbild"], ["Esc", "Pause, nochmals: Hauptmenü"], ["F1 / Esc", "Tafel schließen / F1: öffnen"]])
 	var rows := int(ceil(l.size() / 2.0))
-	var r := Rect2(sz.x / 2 - 400, 170, 800, rows * 27 + 84)
+	var r := _help_rect(sz)
 	_panel(r)
 	_t(r.position + Vector2(24, 36), "Bedienung", 22, Y, true)
-	_t(r.position + Vector2(160, 35), "Hebel: antippen = eine Raste, halten = stufenlos", 15, DIM)
+	_t(r.position + Vector2(196, 35), "Hebel: antippen = eine Raste, halten = stufenlos", 15, DIM)
 	for i in l.size():
 		var p := r.position + Vector2(24 + 390 * (i / rows), 70 + (i % rows) * 27)
 		_t(p, l[i][0], 16, Color.WHITE, true)

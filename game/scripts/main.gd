@@ -120,9 +120,9 @@ func start() -> void:
 	sound = Sound.new()
 	sound.night = opt.tod == 2
 	game.add_child(sound)
-	consist = _train(sim.units, "U6 Flughafen/Messe" if sim.east else "U6 Gerlingen", 3007, true)
+	consist = _train(sim.units, "U6 Feuerbach Bf" if sim.east else "U6 Gerlingen", 3007, true)
 	npcs = []
-	for i in 3: npcs.append({"cars": _train(1, "U6 Gerlingen" if sim.east else "U13 Hedelfingen" if i == 1 else "U6 Flughafen/Messe", 3021 + i * 14, false), "s": 1500.0 + i * 2700.0, "v": 0.0, "wait": 0.0, "k": 0})
+	for i in 3: npcs.append({"cars": _train(1, ("U16 Giebel" if i == 1 else "U6 Gerlingen") if sim.east else ("U16 Fellbach" if i == 1 else "U6 Feuerbach Bf"), 3021 + i * 14, false), "s": 1500.0 + i * 2700.0, "v": 0.0, "wait": 0.0, "k": 0, "u16": i == 1})
 	cam = Camera3D.new()
 	cam.near = 0.06
 	cam.far = 3000.0
@@ -132,6 +132,7 @@ func start() -> void:
 	hud.sim = sim
 	hud.show_help = opt.help
 	layer.add_child(hud)
+	hud.help_toggled.connect(_toggle_help)
 	sound.speaking.connect(func(k: String) -> void:
 		if hud: hud.subtitle = k)
 	auto = args.has("auto")
@@ -201,7 +202,7 @@ func refresh(dt: float) -> void:
 		if i == 0: e = 6.0 if world.night > 0.2 or tunnel or world.fog_on else 0.0
 		consist[i].set_inner(world.night > 0.2 or tunnel)
 		consist[i].set_lights(i == 0 and lights, e, i == consist.size() - 1)
-	consist[0].set_cab(sim.v * 3.6, sim.handle, "U6  %s\n%s\nTÜREN %s" % [Hud.clock(sim.time), sim.stations[sim.idx].name.left(20), "ZU" if sim.doors_closed() else "OFFEN"])
+	consist[0].set_cab(sim.v * 3.6, sim.handle, "U6  %s\n%s\nTÜREN %s" % [Hud.clock(sim.time), sim.stations[sim.idx].name.trim_prefix("Weilimdorf ").left(24), "ZU" if sim.doors_closed() else "OFFEN"])
 	var doors := []
 	for i in consist.size():
 		for z in DT8Car.DOORS: doors.append(sim.s - DT8Car.HALF - i * Sim.CAR_PITCH - z * (1.0 if i % 2 == 0 else -1.0))
@@ -228,6 +229,11 @@ func _handle(dt: float) -> void:
 		if _hold > 0.28: _lever(d * dt * 0.8)
 	var l := float(Keys.held("look_l")) - float(Keys.held("look_r"))
 	if l != 0.0: look.x = wrapf(look.x + l * dt * 1.6, -PI, PI)
+
+func _toggle_help() -> void:
+	hud.show_help = not hud.show_help
+	opt.help = hud.show_help
+	_save_cfg()
 
 func _notch(d: float) -> void:
 	var o := roundf(sim.handle * 10.0) / 10.0
@@ -267,12 +273,11 @@ func _unhandled_input(e: InputEvent) -> void:
 			if paused:
 				_set_pause(false)
 				stop_game()
+			elif hud.show_help: _toggle_help()
 			else: _set_pause(true)
 			return
 		KEY_F1:
-			hud.show_help = not hud.show_help
-			opt.help = hud.show_help
-			_save_cfg()
+			_toggle_help()
 			return
 		KEY_F2:
 			hud.visible = not hud.visible
@@ -366,9 +371,10 @@ func _npc(dt: float) -> void:
 				n.v = 0.0
 				n.s = sts[n.k].stop + 0.3
 				n.k += 1
-				if n.k >= sts.size():       # am Linienende neu einsetzen
-					n.s = 45.0
-					n.k = 0
+				var gi := 11 if sim.east else 3       # Giebel: Endpunkt der U16
+				if n.k >= sts.size() or (n.u16 and sim.east and n.k > gi):       # am Linienende neu einsetzen
+					n.k = gi if n.u16 and not sim.east else 0
+					n.s = sts[gi].a - 5.0 if n.k > 0 else 45.0
 					n.wait = 5.0
 		_place(n.cars, p, n.s)
 		n.cars[0].set_lights(true, 0.0, false)
@@ -413,7 +419,8 @@ func _shots() -> void:
 	opt.weather = int(args.get("weather", "0"))
 	opt.units = int(args.get("units", "1"))
 	opt.gfx = int(args.get("gfx", "0"))
-	opt.help = false
+	opt.help = args.has("hilfe")
+	if args.has("fov"): fov = float(args.fov)
 	start()
 	running = false
 	var i := 0

@@ -7,6 +7,11 @@ func tap(k: int) -> void:
 	key(k); await wait(2); key(k, false); await wait(2)
 func wait(n: int) -> void:
 	for i in n: await process_frame
+func click(b: Control) -> void:
+	for d in [true, false]:
+		var e := InputEventMouseButton.new(); e.button_index = MOUSE_BUTTON_LEFT; e.pressed = d
+		e.position = b.get_global_transform_with_canvas() * (b.size / 2.0); e.global_position = e.position
+		root.push_input(e, true); await wait(2)
 func chk(n: String, ok: bool) -> void:
 	print("  ", n, ": ", "OK" if ok else "FEHLER"); bad += 0 if ok else 1
 func _initialize() -> void:
@@ -27,6 +32,11 @@ func _initialize() -> void:
 	chk("Ansage in Wiedergabe", s.announcement(s.idx) in m.sound.last_played)
 	await tap(KEY_P); chk("Pause", m.paused); var h: float = s.handle; await tap(KEY_W); chk("Pause sperrt Hebel", s.handle == h); await tap(KEY_P); chk("weiter", not m.paused)
 	await tap(KEY_SPACE); chk("Gefahrenbremsung", s.emergency or s.v == 0.0)
+	m.hud.show_help = false
+	await click(m.hud._open); chk("Bedienschild per Mausklick auf", m.hud.show_help)
+	await wait(2); await click(m.hud._close); chk("Bedienschild per Mausklick zu", not m.hud.show_help)
+	await tap(KEY_F1); chk("Bedienschild per F1 auf", m.hud.show_help)
+	await tap(KEY_ESCAPE); chk("Bedienschild per Esc zu, Fahrt laeuft weiter", not m.hud.show_help and not m.paused)
 	await tap(KEY_ESCAPE); await tap(KEY_ESCAPE); await wait(5); chk("Hauptmenue", not m.running and m.menu != null)
 	m.start(); await wait(5); chk("zweite Fahrt", m.running and not m.paused); m.stop_game(); await wait(5)
 	print("TASTENTEST ", "BESTANDEN" if bad == 0 else "FEHLER %d" % bad); quit(bad)

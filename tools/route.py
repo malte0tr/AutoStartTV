@@ -20,7 +20,7 @@ STEP = 2.5
 FLAT = [(0, 90), (645, 745), (1310, 1530), (1780, 1875), (2170, 2260), (2790, 2880), (3280, 3380), (3640, 3740), (4182, 4276),
         (5000, 5095), (5850, 6065), (6475, 6570), (7063, 7156), (7800, 7900), (8550, 8642)]
 NAMES = ['Gerlingen', 'Gerlingen Siedlung', 'Breitwiesen', 'Giebel', 'Salamanderweg', 'Bergheimer Hof',
-         'Wolfbusch', 'Rastatter Straße', 'Löwen-Markt', 'Landauer Straße', 'Feuerbach Pfostenwäldle',
+         'Wolfbusch', 'Rastatter Straße', 'Weilimdorf Löwen-Markt', 'Landauer Straße', 'Feuerbach Pfostenwäldle',
          'Sportpark Feuerbach', 'Föhrich', 'Wilhelm-Geiger-Platz', 'Feuerbach Bahnhof']
 
 def ll2xz(lon, lat): return (np.asarray(lon) - LON0) * MX, -(np.asarray(lat) - LAT0) * MY

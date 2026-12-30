@@ -27,7 +27,7 @@ ST = [ # Name, Gleis Sued (-> Feuerbach), Gleis Nord (-> Gerlingen); km = Projek
  ('Bergheimer Hof',         P_(2795, 2875),  P_(2787, 2867)),
  ('Wolfbusch',              P_(3294, 3374),  P_(3283, 3363)),
  ('Rastatter Straße',       P_(3648, 3732),  P_(3637, 3721)),
- ('Löwen-Markt',            P_(4190, 4270),  P_(4183, 4263)),
+ ('Weilimdorf Löwen-Markt',            P_(4190, 4270),  P_(4183, 4263)),
  ('Landauer Straße',        P_(5008, 5088),  P_(5002, 5082)),
  ('Feuerbach Pfostenwäldle',P_(5857, 5937),  P_(5979, 6059)),
  ('Sportpark Feuerbach',    P_(6482, 6562),  P_(6478, 6558)),
@@ -152,6 +152,8 @@ for a, b in runs(bri):
                     p0, p1 = [(p[0] + r_ * math.cos(t), p[1] + r_ * math.sin(t)) for t in (a0, a1)]; am = (a0 + a1) / 2
                     M('concrete', *p, 256).quad((p0[0], y0, p0[1]), (p1[0], y0, p1[1]), (p1[0], y1, p1[1]), (p0[0], y1, p0[1]), (math.cos(am), 0, math.sin(am)), CONC)
 # Stuetzmauern im Trog
+for a, b in runs(~tun & (-gap > 3.3)):
+    if b - a > 4: I = np.arange(a, b + 1); sweep('concrete', I, [(gap / 2 - .32, -.24), (gap / 2 - .32, -.13), (gap / 2 + .32, -.13), (gap / 2 + .32, -.24)], (.60, .585, .55))
 gdem = {sd: R.dem(*(S.P + S.N * (e + o)[:, None]).T) for sd, e, o in (('r', ER, 2.), ('l', EL, -2.))}
 for sd, E, sg in (('r', ER, 1), ('l', EL, -1)):
     top = np.maximum(gdem[sd] - rail, R.ground - rail) + .5
@@ -188,15 +190,15 @@ for nm, ps, pn in ST:
             O = N if T is S else S; dO = np.array([O.line.distance(Point(q)) for q in T.P])
             far = np.maximum(dO / 2 - PO, .6)
         q0, q1 = sg * PO, sg * (PO + far)
-        sweep('platform', I, [(q0, -.75), (q0, PH - .12)], (.38, .38, .38), T)
+        sweep('platform', I, [(q0, -.75), (q0, PH - .12)], (.56, .55, .53), T)
         sweep('platform', I, [(q0, PH - .12), (q0 - sg * .04, PH), (sg * (PO + .28), PH)], (.86, .86, .84), T)
-        sweep('platform', I, [(sg * (PO + .28), PH), (sg * (PO + .85), PH)], (.52, .52, .51), T)
+        sweep('platform', I, [(sg * (PO + .28), PH), (sg * (PO + .85), PH)], (.66, .66, .64), T)
         sweep('platform', I, [(sg * (PO + .85), PH + .004), (sg * (PO + 1.15), PH + .004)], (.93, .93, .9), T)
-        sweep('platform', I, [(sg * (PO + 1.15), PH), (q1, PH), (q1, -.9)], (.55, .54, .52), T)
+        sweep('platform', I, [(sg * (PO + 1.15), PH), (q1, PH), (q1, -.9)], (.70, .69, .66), T)
         for e in (I[0], I[-1]):       # Stirnseiten
             f = far if np.isscalar(far) else far[e]; t = T.T[e] * (-1 if e == I[0] else 1)
             pt = lambda q, y: (T.P[e, 0] + T.N[e, 0] * q, T.h[e] + y, T.P[e, 1] + T.N[e, 1] * q)
-            M('platform', *T.P[e], 256).quad(pt(q0, -.8), pt(sg * (PO + f), -.8), pt(sg * (PO + f), PH), pt(q0, PH), (t[0], 0, t[1]), (.45, .45, .44))
+            M('platform', *T.P[e], 256).quad(pt(q0, -.8), pt(sg * (PO + f), -.8), pt(sg * (PO + f), PH), pt(q0, PH), (t[0], 0, t[1]), (.58, .57, .55))
         k = (T.s[I[0]] + T.s[I[-1]]) / 2; p['far'] = float(far if np.isscalar(far) else far[I].mean()); p['roof'] = not under(np.interp(k, T.s, S.s[np.clip(np.round(T.ref).astype(int), 0, n-1)] if T is N else S.s))
 
 # ---------- Strassen
@@ -226,7 +228,7 @@ cross.sort(); car = [c for c in cross if c[2] not in ('footway', 'cycleway', 'tr
 for s_, w, c, i in cross:
     if any(p['a'] + 6 < s_ < p['b'] - 6 for _, p, _ in ST): continue
     k = max(1, int(round((w / 2 + 1.0) / STEP))); I = np.arange(max(i - k, 0), min(i + k + 1, n))
-    col = (.26, .26, .27) if c not in ('footway', 'cycleway') else (.45, .44, .43)
+    col = (.44, .44, .45) if c not in ('footway', 'cycleway') else (.62, .60, .57)
     for q0, q1 in ((EL - 1.2, gap - .79), (gap - .655, gap + .655), (gap + .79, -.79), (-.655, .655), (.79, ER + 1.2)):
         sweep('platform', I, [(q0, -.012), (q1, -.012)], col)
 groups = []
@@ -351,6 +353,10 @@ ROOFS = [(.52, .27, .19), (.45, .24, .18), (.38, .24, .20), (.34, .32, .32), (.5
 openline = shapely.union_all([LineString(S.P[a:b+1] + S.N[a:b+1] * (gap[a:b+1] / 2)[:, None]).buffer(6.5, cap_style='flat') for a, b in runs(~tun) if b > a])
 nb = 0
 for g, f in blds:
+    if f['id'].startswith('b20ad550'):         # Empfangsgebaeude Feuerbach: eigenes Modell (world.gd), Lage aus dem Grundriss
+        rc = np.array(g.minimum_rotated_rectangle.exterior.coords)[:4]; e_ = [(rc[k], rc[(k + 1) % 4]) for k in range(4)]; e_ = sorted(e_, key=lambda q: -np.hypot(*(q[1] - q[0])))[:2]
+        a, b = min(e_, key=lambda q: S.line.distance(Point((q[0] + q[1]) / 2))); nv = (a + b) / 2 - np.array(g.centroid.coords[0]); nv /= np.hypot(*nv)
+        landmark = dict(x=round(float((a + b)[0] / 2), 2), z=round(float((a + b)[1] / 2), 2), y=round(float(ground(rc[:, 0], rc[:, 1])[0].min()), 2), yaw=round(math.atan2(nv[0], nv[1]), 4), len=round(float(np.hypot(*(b - a))), 1), dep=round(float(g.area / np.hypot(*(b - a))) + 1, 1)); print('Bahnhof', landmark); continue
     if g.intersects(openline): continue
     g = g.simplify(.4); A = g.area
     if A < 9 or g.geom_type != 'Polygon': continue
@@ -432,7 +438,7 @@ while u < S.L - 5:
     u += 38
 for a, b in runs(tun):
     for i in range(a + 2, b, 6): inst['tunnel_lamp'].append((S.P[i, 0] + S.N[i, 0] * (EL[i] + .1), rail[i] + 3.6, S.P[i, 1] + S.N[i, 1] * (EL[i] + .1), 1., math.atan2(-S.T[i, 0], -S.T[i, 1])))
-print({k: len(v) for k, v in inst.items()})
+print({k: len(v) for k, v in inst.items()}); print('Gleisabstand an Masten', np.percentile([-m[5] for m in inst['mast']], [0, 10, 25, 50, 75, 100]).round(2))
 
 # ---------- Fahrdaten je Richtung
 def direction(T, rev, idx_p):
@@ -474,7 +480,7 @@ def direction(T, rev, idx_p):
         if not any(abs(g['s'] - q['b'] - 1.5) < 30 for g in sig): sig.append(dict(s=q['b'] + 1.5, a=0, b=0, exit=True))
     sig.sort(key=lambda g: g['s'])
     return dict(p=np.column_stack([P[:, 0], H, P[:, 1]]).round(3).ravel().tolist(), s=s.round(3).tolist(), length=float(L), tunnel=[[float(s[a]), float(s[b])] for a, b in runs(tn)], limits=lim, stations=st, signals=sig, xs=[round(f(float(to_T(c[0]))), 1) for c in cross])
-data = dict(east=direction(S, False, 1), west=direction(N, True, 2), portals=portals)
+data = dict(east=direction(S, False, 1), west=direction(N, True, 2), portals=portals, landmark=landmark)
 ways = []
 for r in roads:
     if r['c'] in ('primary', 'secondary', 'tertiary', 'residential', 'unclassified') and not r['b'] and not r['t'] and r['g'].distance(S.line) < 160 and r['g'].length > 60:

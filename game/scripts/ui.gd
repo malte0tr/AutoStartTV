@@ -7,10 +7,15 @@ const BG := Color("15121b")
 const PANEL := Color(0.085, 0.07, 0.11, 0.86)
 const DIM := Color(0.70, 0.68, 0.75)
 
+static var _fonts := {}
+
+## Schriften werden geteilt: jede eigene Schrift belegt einen eigenen Atlas im Grafikspeicher.
 static func font(w := 400) -> SystemFont:
+	if _fonts.has(w): return _fonts[w]
 	var f := SystemFont.new()
 	f.font_names = PackedStringArray(["Noto Sans", "Adwaita Sans", "Cantarell", "DejaVu Sans", "Liberation Sans", "sans-serif"])
 	f.font_weight = w
+	_fonts[w] = f
 	return f
 
 static func box(c: Color, r := 8, m := 12) -> StyleBoxFlat:
