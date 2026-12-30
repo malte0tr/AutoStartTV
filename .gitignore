@@ -1,0 +1,8 @@
+/build/
+/dist/
+/game/.godot/
+/game/world/
+/game/ground/
+/game/**/*.import
+/game/**/*.uid
+__pycache__/

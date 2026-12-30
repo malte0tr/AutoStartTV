@@ -1,0 +1,7 @@
+numpy
+scipy
+shapely
+pillow
+pyarrow
+mapbox_earcut
+piper-tts

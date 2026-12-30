@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=U6 Stadtbahnsimulator
+Comment=Stuttgarter Stadtbahn U6 im DT 8.4 fahren
+Exec=u6-stadtbahnsimulator
+Icon=u6-stadtbahnsimulator
+Terminal=false
+Categories=Game;Simulation;
+Keywords=Stadtbahn;Stuttgart;SSB;U6;Straßenbahn;

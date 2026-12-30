@@ -1,0 +1,491 @@
+"""Erzeugt aus den Geodaten die Spielwelt: build/world.bin + route.json + Bodenkacheln."""
+import os, sys, json, math
+import numpy as np, shapely
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.strtree import STRtree
+from scipy.spatial import cKDTree
+from PIL import Image, ImageDraw
+import mapbox_earcut as earcut
+from route import *
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+OUT = os.path.join(ROOT, 'build', 'world'); TILES = os.path.join(ROOT, 'game', 'ground')
+os.makedirs(OUT, exist_ok=True); os.makedirs(TILES, exist_ok=True)
+rng = np.random.default_rng(6)
+R = Route(); S, N = R.S, R.N; n = len(S.P)
+kS = cKDTree(S.P)
+TILE = 512.0; REACH = 520.0
+
+# ---------- Stationen: (von, bis, Seite) je Gleis, Seite in Fahrtrichtung
+def P_(a, b, side='r'): return dict(a=float(a), b=float(b), side=side)
+ST = [ # Name, Gleis Sued (-> Feuerbach), Gleis Nord (-> Gerlingen); km = Projektion der OSM-Bahnsteige
+ ('Gerlingen',              P_(4, 84, 'l'),  P_(4, 84, 'l')),
+ ('Gerlingen Siedlung',     P_(659, 739),    P_(651, 731)),
+ ('Breitwiesen',            P_(1318, 1398),  P_(1453, 1533)),
+ ('Giebel',                 P_(1787, 1867),  P_(1781, 1861)),
+ ('Salamanderweg',          P_(2175, 2255),  P_(2169, 2249)),
+ ('Bergheimer Hof',         P_(2795, 2875),  P_(2787, 2867)),
+ ('Wolfbusch',              P_(3294, 3374),  P_(3283, 3363)),
+ ('Rastatter Straße',       P_(3648, 3732),  P_(3637, 3721)),
+ ('Löwen-Markt',            P_(4190, 4270),  P_(4183, 4263)),
+ ('Landauer Straße',        P_(5008, 5088),  P_(5002, 5082)),
+ ('Feuerbach Pfostenwäldle',P_(5857, 5937),  P_(5979, 6059)),
+ ('Sportpark Feuerbach',    P_(6482, 6562),  P_(6478, 6558)),
+ ('Föhrich',                P_(7071, 7151),  P_(7067, 7147)),
+ ('Wilhelm-Geiger-Platz',   P_(7809, 7893),  P_(7801, 7885)),
+ ('Feuerbach Bahnhof',      P_(8556, 8636),  P_(8552, 8632))]
+PW = 3.6; PO = 1.42; PH = 0.96     # Bahnsteigbreite, Abstand Gleismitte, Hoehe ueber SO
+
+# ---------- Korridor (Querachse bezogen auf Suedgleis; + = rechts/Sued)
+d, jN = cKDTree(N.P).query(S.P)
+gap = gaussian_filter(((N.P[jN] - S.P) * S.N).sum(1), 4)
+hN2S = N.ref
+def mask(a, b, t='S'):
+    if t == 'N': a, b = np.interp([a, b], N.s, np.interp(N.ref, np.arange(n), S.s))
+    return (S.s >= a) & (S.s <= b)
+ER = np.full(n, 2.5); EL = gap - 2.5
+for nm, ps, pn in ST:
+    m = mask(ps['a'] - 3, ps['b'] + 3)
+    if ps['side'] == 'r': ER[m] = PO + PW + .1
+    m = mask(pn['a'] - 3, pn['b'] + 3, 'N')
+    if pn['side'] == 'r': EL[m] = gap[m] - PO - PW - .1
+tun, bri = S.tunnel.copy(), S.bridge.copy()
+short = np.zeros(n, bool)
+for a, b in runs(bri):
+    if (b - a) * STEP < 45: short[a:b+1] = True
+rail = S.h
+
+# ---------- Gelaende
+def ground(x, z):
+    """Hoehe inkl. Trassierung; liefert auch Zonenkennung (1 offen im Korridor, 2 Tunneldecke)."""
+    sh = np.shape(x); x = np.ravel(x).astype(float); z = np.ravel(z).astype(float)
+    g = R.dem(x, z); dist, i = kS.query(np.column_stack([x, z]))
+    q = ((np.column_stack([x, z]) - S.P[i]) * S.N[i]).sum(1)
+    beyond_end = np.abs(((np.column_stack([x, z]) - S.P[i]) * S.T[i]).sum(1)) > 6
+    dd = np.maximum(np.maximum(EL[i] - .5 - q, q - ER[i] - .5), 0)
+    dd = np.where(beyond_end, np.maximum(dd, dist), dd)
+    zone = np.zeros(len(x), int); h = g.copy(); base = rail[i] - .75
+    op = ~tun[i] & ~bri[i]; delta = g - base
+    wall = op & (delta > 1.6)
+    lo = op & ~wall
+    h[lo] = base[lo] + np.sign(delta[lo]) * np.minimum(np.abs(delta[lo]), dd[lo] * .45)
+    h[wall] = np.where(dd[wall] < 2.9, base[wall], g[wall])
+    zone[op & (dd < .01)] = 1
+    t = tun[i]; need = rail[i] + 6.5
+    h[t] = np.maximum(g[t], need[t] - np.maximum(0, dd[t] - 2) * .5); zone[t & (dd < 1.5)] = 2
+    b = bri[i]; under = rail[i] - np.where(short[i], 3.6, 5.2)
+    h[b] = np.minimum(g[b], under[b] + dd[b] * .5)
+    return h.reshape(sh), zone.reshape(sh), dist.reshape(sh)
+
+# ---------- Mesh-Sammler
+class Mesh:
+    def __init__(s): s.v, s.n, s.uv, s.c, s.i, s.k = [], [], [], [], [], 0
+    def add(s, v, nrm, uv, col, idx):
+        v = np.asarray(v, np.float32).reshape(-1, 3); m = len(v)
+        nrm = np.broadcast_to(np.asarray(nrm, np.float32), (m, 3)); col = np.asarray(col, np.float32)
+        if col.shape[-1] == 3: col = np.concatenate([col, np.ones(col.shape[:-1] + (1,), np.float32)], -1)
+        s.v.append(v); s.n.append(nrm); s.c.append(np.broadcast_to(col, (m, 4)))
+        s.uv.append(np.broadcast_to(np.asarray(uv, np.float32), (m, 2)))
+        s.i.append(np.asarray(idx, np.int64).reshape(-1, 3) + s.k); s.k += m
+    def quad(s, a, b, c, d_, nrm, col, uv=((0, 0), (1, 0), (1, 1), (0, 1))):
+        s.add([a, b, c, d_], nrm, uv, col, [[0, 1, 2], [0, 2, 3]])
+    def done(s):
+        v, nr, uv, c, i = map(np.concatenate, (s.v, s.n, s.uv, s.c, s.i))
+        a, b, d_ = v[i[:, 0]], v[i[:, 1]], v[i[:, 2]]
+        f = (np.cross(b - a, d_ - a) * nr[i].sum(1)).sum(1) > 0      # Godot: Vorderseite im Uhrzeigersinn
+        i[f] = i[f][:, ::-1]; return v, nr, uv, c, i
+meshes = {}
+def M(mat, x, z, size=TILE):
+    k = (mat, int(math.floor(x / size)), int(math.floor(z / size)), int(size)); return meshes.setdefault(k, Mesh())
+
+def sweep(mat, idx, sec, col, T=None, uvs=None, closed=False, h=None):
+    """Querschnitt [(quer, hoch)] (Arrays oder Skalare) entlang Gleisindizes ziehen, stueckweise 40 m."""
+    T = T or S; h = T.h if h is None else h
+    idx = np.asarray(idx)
+    if len(idx) < 2: return
+    for c0 in range(0, len(idx) - 1, 32):
+        ii = idx[c0:c0 + 33]
+        if len(ii) < 2: continue
+        P = T.P[ii]; Nn = T.N[ii]; H = h[ii]
+        ms = M(mat, *P[0], 256)
+        pts = []
+        for q, y in sec:
+            q = np.broadcast_to(q if np.isscalar(q) else np.asarray(q)[ii], len(ii)); y = np.broadcast_to(y if np.isscalar(y) else np.asarray(y)[ii], len(ii))
+            pts.append(np.column_stack([P[:, 0] + Nn[:, 0] * q, H + y, P[:, 1] + Nn[:, 1] * q]))
+        rngk = range(len(sec) if closed else len(sec) - 1); m = len(ii)
+        for k in rngk:
+            a, b = pts[k], pts[(k + 1) % len(sec)]
+            e = b - a; t3 = np.column_stack([T.T[ii][:, 0], np.gradient(H, STEP), T.T[ii][:, 1]])
+            nr = np.cross(e, t3); nr /= np.linalg.norm(nr, axis=1)[:, None] + 1e-9
+            u = T.s[ii]; w0 = 0 if uvs is None else uvs[k]; w1 = np.linalg.norm(e, axis=1) if uvs is None else uvs[k + 1]
+            v = np.concatenate([a, b]); uv = np.column_stack([np.r_[u, u], np.r_[np.broadcast_to(w0, m), np.broadcast_to(w1, m)]])
+            j = np.arange(m - 1); f = np.concatenate([np.column_stack([j, j + 1, j + m]), np.column_stack([j + 1, j + m + 1, j + m])])
+            ms.add(v, np.concatenate([nr, nr]), uv, col, f)
+
+GREY = (.55, .55, .53); CONC = (.62, .61, .58); DARK = (.2, .2, .21)
+allI = np.arange(n)
+# Schotterbett, Schienen
+sweep('ballast', allI, [(gap - 2.6, -.75), (gap - 1.7, -.2), (1.7, -.2), (2.6, -.75)], (.42, .39, .36))
+for T in (S, N):
+    I = np.arange(len(T.P))
+    for g_ in (-.7175, .7175):
+        sweep('rail', I, [(g_ - .036, -.02), (g_ - .036, 0), (g_ + .036, 0), (g_ + .036, -.02)], (.72, .72, .74), T)
+        sweep('rail', I, [(g_ - .07, -.17), (g_ - .012, -.13), (g_ - .012, -.03), (g_ - .036, -.02)], (.30, .20, .15), T)
+        sweep('rail', I, [(g_ + .07, -.17), (g_ + .012, -.13), (g_ + .012, -.03), (g_ + .036, -.02)], (.30, .20, .15), T)
+    # Fahrdraht + Tragseil
+    sweep('wire', I, [(-.012, 5.0), (.012, 5.0)], (.12, .12, .12), T); sweep('wire', I, [(0., 4.99), (0., 5.02)], (.12, .12, .12), T)
+# Tunnel (Innenseite), Laenge der Raender leicht ueberlappend
+TOP = 5.75
+for a, b in runs(tun):
+    I = np.arange(a, b + 1)
+    sweep('tunnel', I, [(EL, -.75), (EL, TOP), (ER, TOP), (ER, -.75)], (.5, .49, .47))
+# Bruecken
+for a, b in runs(bri):
+    I = np.arange(max(a - 2, 0), b + 3)
+    sweep('vcol', I, [(EL - .3, .9), (EL - .3, -1.7), (ER + .3, -1.7), (ER + .3, .9), (ER + .1, .9), (ER + .1, -.76), (EL - .1, -.76), (EL - .1, .9)], CONC, closed=True)
+    if not short[a]:
+        for i in range(a + 6, b - 4, 9):
+            for q in (EL[i] + .8, ER[i] - .8):
+                p = S.P[i] + S.N[i] * q; y1 = rail[i] - 1.7; y0 = y1 - 8
+                for an in range(8):
+                    a0, a1 = an * math.pi / 4, (an + 1) * math.pi / 4; r_ = .45
+                    p0, p1 = [(p[0] + r_ * math.cos(t), p[1] + r_ * math.sin(t)) for t in (a0, a1)]; am = (a0 + a1) / 2
+                    M('vcol', *p, 256).quad((p0[0], y0, p0[1]), (p1[0], y0, p1[1]), (p1[0], y1, p1[1]), (p0[0], y1, p0[1]), (math.cos(am), 0, math.sin(am)), CONC)
+# Stuetzmauern im Trog
+gdem = {sd: R.dem(*(S.P + S.N * (e + o)[:, None]).T) for sd, e, o in (('r', ER, 2.), ('l', EL, -2.))}
+for sd, E, sg in (('r', ER, 1), ('l', EL, -1)):
+    top = np.maximum(gdem[sd] - rail, R.ground - rail) + .5
+    m = ~tun & ~bri & (gdem[sd] - rail > .7)
+    for a, b in runs(m):
+        if b - a < 3: continue
+        I = np.arange(max(a - 1, 0), min(b + 2, n))
+        sweep('vcol', I, [(E, -.8), (E, top), (E + sg * 5.2, top - .45), (E + sg * 5.6, top - 2.)], CONC)
+        sweep('metal', I, [(E + sg * .3, top + .95), (E + sg * .3, top + 1.0)], (.45, .47, .46)); sweep('metal', I, [(E + sg * .3, top + .5), (E + sg * .3, top + .54)], (.45, .47, .46))
+# Portale
+portals = []
+for a, b in runs(tun):
+    for i, inw in ((a, 1), (b, -1)):
+        if i < 3 or i > n - 4: continue
+        p, nr, t = S.P[i], S.N[i], S.T[i] * inw; y = rail[i]
+        gtop = max(R.ground[i] - y, 6.5) + 1.1
+        W = lambda q, h_, l=0.: (p[0] + nr[0] * q + t[0] * l, y + h_, p[1] + nr[1] * q + t[1] * l)
+        ms = M('vcol', *p, 256); nn = (-t[0], 0, -t[1]); l, r_ = EL[i], ER[i]
+        ms.quad(W(l - 9, -1), W(l, -1), W(l, gtop), W(l - 9, gtop - 2.5), nn, CONC); ms.quad(W(r_, -1), W(r_ + 9, -1), W(r_ + 9, gtop - 2.5), W(r_, gtop), nn, CONC)
+        ms.quad(W(l, TOP), W(r_, TOP), W(r_, gtop), W(l, gtop), nn, CONC)
+        ms.quad(W(l - 1, gtop), W(r_ + 1, gtop), W(r_ + 1, gtop, .6), W(l - 1, gtop, .6), (0, 1, 0), CONC)
+        ms.quad(W(l - 1.5, 6.45, -.0), W(r_ + 1.5, 6.45, 0), W(r_ + 1.5, 6.6, 7), W(l - 1.5, 6.6, 7), (0, 1, 0), CONC)
+        portals.append(float(S.s[i]))
+
+# ---------- Bahnsteige
+def tidx(T, a, b): return np.flatnonzero((T.s >= a - 1.3) & (T.s <= b + 1.3))
+under = lambda s_: bool(tun[int(np.clip(s_ / STEP, 0, n - 1))])
+for nm, ps, pn in ST:
+    for T, p, tr in ((S, ps, 1), (N, pn, -1)):
+        I = tidx(T, p['a'], p['b']); right = (p['side'] == 'r') == (tr == 1); sg = 1 if right else -1
+        far = PW
+        if p['side'] == 'l':     # Mittelbahnsteig
+            far = None
+            O = N if T is S else S; dO = np.array([O.line.distance(Point(q)) for q in T.P])
+            far = np.maximum(dO / 2 - PO, .6)
+        q0, q1 = sg * PO, sg * (PO + far)
+        sweep('platform', I, [(q0, -.75), (q0, PH - .12)], (.38, .38, .38), T)
+        sweep('platform', I, [(q0, PH - .12), (q0 - sg * .04, PH), (sg * (PO + .28), PH)], (.86, .86, .84), T)
+        sweep('platform', I, [(sg * (PO + .28), PH), (sg * (PO + .85), PH)], (.52, .52, .51), T)
+        sweep('platform', I, [(sg * (PO + .85), PH + .004), (sg * (PO + 1.15), PH + .004)], (.93, .93, .9), T)
+        sweep('platform', I, [(sg * (PO + 1.15), PH), (q1, PH), (q1, -.9)], (.55, .54, .52), T)
+        for e in (I[0], I[-1]):       # Stirnseiten
+            f = far if np.isscalar(far) else far[e]; t = T.T[e] * (-1 if e == I[0] else 1)
+            pt = lambda q, y: (T.P[e, 0] + T.N[e, 0] * q, T.h[e] + y, T.P[e, 1] + T.N[e, 1] * q)
+            M('platform', *T.P[e], 256).quad(pt(q0, -.8), pt(sg * (PO + f), -.8), pt(sg * (PO + f), PH), pt(q0, PH), (t[0], 0, t[1]), (.45, .45, .44))
+        k = (T.s[I[0]] + T.s[I[-1]]) / 2; p['far'] = float(far if np.isscalar(far) else far[I].mean()); p['roof'] = not under(np.interp(k, T.s, S.s[np.clip(np.round(T.ref).astype(int), 0, n-1)] if T is N else S.s))
+
+# ---------- Strassen
+roads = []; W_ = dict(motorway=11, trunk=11, primary=10, secondary=9, tertiary=7.5, unclassified=6.5, residential=6, living_street=5, unknown=4, service=3.6, pedestrian=5, track=2.6, cycleway=2, footway=1.8, path=1.4, steps=1.6)
+corr = S.line.buffer(REACH)
+for r in table('segment'):
+    if r['subtype'] != 'road': continue
+    g = geom(r['geometry'])
+    if not g.intersects(corr): continue
+    lv = {'is_bridge': [], 'is_tunnel': []}
+    for f in r['road_flags'] or []:
+        for v in f['values']:
+            if v in lv: lv[v].append(tuple(f['between'] or (0, 1)))
+    roads.append(dict(g=g, c=r['class'], b=lv['is_bridge'], t=lv['is_tunnel'], n=(r['names'] or {}).get('primary')))
+print('Strassen', len(roads))
+# Bahnuebergaenge
+cross = []
+for r in roads:
+    if r['c'] in ('steps', 'path') : continue
+    x = r['g'].intersection(S.line)
+    for p in getattr(x, 'geoms', [x]):
+        if p.is_empty: continue
+        p = p.centroid; s_ = S.line.project(p); i = min(int(round(s_ / STEP)), n - 1); f = r['g'].project(p, normalized=True)
+        if tun[max(i-2,0):i+3].any() or bri[max(i-4,0):i+5].any() or any(a <= f <= b for a, b in r['b'] + r['t']): continue
+        cross.append((s_, W_[r['c']], r['c'], i))
+cross.sort(); car = [c for c in cross if c[2] not in ('footway', 'cycleway', 'track', 'pedestrian')]
+for s_, w, c, i in cross:
+    if any(p['a'] + 6 < s_ < p['b'] - 6 for _, p, _ in ST): continue
+    k = max(1, int(round((w / 2 + 1.0) / STEP))); I = np.arange(max(i - k, 0), min(i + k + 1, n))
+    col = (.26, .26, .27) if c not in ('footway', 'cycleway') else (.45, .44, .43)
+    for q0, q1 in ((EL - 1.2, gap - .79), (gap - .655, gap + .655), (gap + .79, -.79), (-.655, .655), (.79, ER + 1.2)):
+        sweep('platform', I, [(q0, -.012), (q1, -.012)], col)
+groups = []
+for c in car:
+    if groups and c[0] - groups[-1][1] < 45: groups[-1][1] = c[0]
+    else: groups.append([c[0], c[0]])
+print('Uebergaenge', len(cross), 'Kfz-Gruppen', [(round(a), round(b)) for a, b in groups])
+
+# ---------- Bodenkarte (Textur)
+LU = {('horticulture', None): (112, 128, 72), ('agriculture', None): (150, 146, 88), ('residential', None): (112, 122, 88), ('developed', None): (138, 136, 130),
+      ('park', None): (96, 126, 62), ('managed', None): (98, 130, 62), ('recreation', 'pitch'): (84, 134, 66), ('recreation', None): (120, 130, 84), ('education', None): (132, 134, 116),
+      ('horticulture', 'allotments'): (104, 122, 66), ('horticulture', 'vineyard'): (124, 126, 66), ('agriculture', 'meadow'): (110, 138, 66), ('cemetery', None): (92, 116, 64), ('pedestrian', None): (158, 152, 144),
+      ('transportation', None): (128, 122, 112), ('recreation', 'track'): (160, 84, 62), ('construction', None): (150, 130, 104)}
+polys = []
+for tb in ('land_use', 'land', 'water'):
+    for f in table(tb):
+        g = geom(f['geometry'])
+        if g.geom_type not in ('Polygon', 'MultiPolygon') or not g.intersects(corr): continue
+        col = {'water': (66, 88, 92)}.get(tb) or LU.get((f['subtype'], f['class'])) or LU.get((f['subtype'], None))
+        if tb == 'land': col = {'forest': (62, 88, 44), 'shrub': (84, 106, 56), 'grass': (104, 132, 64)}.get(f['subtype'])
+        if col: polys.append((g, col, f['subtype'], tb))
+order = {'land_use': 0, 'land': 1, 'water': 2}
+polys.sort(key=lambda p: (order[p[3]], -p[0].area))
+blds = []
+for f in table('building'):
+    g = geom(f['geometry'])
+    if g.is_empty or not g.intersects(corr) or f['is_underground']: continue
+    if g.geom_type == 'MultiPolygon': g = max(g.geoms, key=lambda q: q.area)
+    blds.append((g, f))
+PX = .25
+ptree = STRtree([p[0] for p in polys]); rtree = STRtree([r['g'] for r in roads]); btree = STRtree([b[0] for b in blds])
+RC = dict(footway=(150, 146, 140), path=(140, 124, 96), steps=(140, 138, 134), track=(142, 128, 104), cycleway=(136, 118, 112), pedestrian=(158, 152, 146))
+blocked = {}; tiles = []
+xs = S.P[:, 0]; zs = S.P[:, 1]
+for tx in range(int((xs.min() - REACH) // TILE), int((xs.max() + REACH) // TILE) + 1):
+    for tz in range(int((zs.min() - REACH) // TILE), int((zs.max() + REACH) // TILE) + 1):
+        bx = box(tx * TILE, tz * TILE, (tx + 1) * TILE, (tz + 1) * TILE)
+        if S.line.distance(bx) > REACH: continue
+        near = S.line.distance(bx) < 160; px = PX if near else .5; sz = int(TILE / px)
+        im = Image.new('RGB', (sz, sz), (112, 124, 84)); d_ = ImageDraw.Draw(im); mk = Image.new('L', (512, 512), 0); md = ImageDraw.Draw(mk)
+        tr = lambda c, s_=1 / px: [((x - tx * TILE) * s_, (z - tz * TILE) * s_) for x, z in np.asarray(c)[:, :2]]
+        ebx = bx.buffer(20)
+        for k in sorted(ptree.query(ebx)):
+            for g in getattr(polys[k][0], 'geoms', [polys[k][0]]):
+                g = g.intersection(ebx)
+                for q in getattr(g, 'geoms', [g]):
+                    if q.geom_type == 'Polygon' and not q.is_empty:
+                        d_.polygon(tr(q.exterior.coords), fill=polys[k][1])
+        rs = sorted((k for k in rtree.query(ebx)), key=lambda k: W_[roads[k]['c']])
+        def line(dr, g, w, fill, s_=1 / px):
+            for q in getattr(g, 'geoms', [g]):
+                c = tr(q.coords, s_); wi = max(1, int(round(w * s_))); dr.line(c, fill=fill, width=wi, joint='curve')
+                r_ = wi / 2 - .5
+                if wi > 3:
+                    for p in (c[0], c[-1]): dr.ellipse([p[0] - r_, p[1] - r_, p[0] + r_, p[1] + r_], fill=fill)
+        def parts(r):
+            if not r['t']: return r['g']
+            t0 = shapely.union_all([shapely.ops.substring(r['g'], a, b, normalized=True).buffer(.05) for a, b in r['t']]); return r['g'].difference(t0)
+        ok = [(roads[k], parts(roads[k])) for k in rs]; ok = [(r, g) for r, g in ok if not g.is_empty]
+        CARR = ('primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street')
+        for r, g in ok:
+            if r['c'] in CARR: line(d_, g, W_[r['c']] + 4.4, (124, 122, 118))
+        for r, g in ok: line(d_, g, W_[r['c']], RC.get(r['c'], (74, 75, 78))); line(md, g, W_[r['c']] + 2, 255, 1.)
+        for r, g in ok:
+            if r['c'] in ('primary', 'secondary', 'tertiary'):
+                for q in getattr(g, 'geoms', [g]):
+                    for u in np.arange(2, q.length - 3, 9): line(d_, shapely.ops.substring(q, u, u + 3), .16, (165, 165, 160))
+        for k in btree.query(ebx):
+            md.polygon(tr(blds[k][0].exterior.coords, 1.), fill=255); d_.polygon(tr(blds[k][0].buffer(.8).exterior.coords), fill=(120, 118, 112))
+        for a, b in runs(~tun):
+            q = LineString(S.P[a:b+1] + S.N[a:b+1] * (gap[a:b+1] / 2)[:, None]); line(d_, q, 9.5, (118, 110, 98)) ; line(md, q, 13, 255, 1.)
+        a_ = np.asarray(im.resize((1024, 1024), Image.LANCZOS)).astype(float)
+        nz = rng.normal(0, 1, (1024, 1024)); nz = gaussian_filter(nz, 1) * 7 + gaussian_filter(nz, 14) * 110
+        Image.fromarray(np.clip(a_ + nz[..., None], 0, 255).astype(np.uint8)).save(f'{TILES}/g_{tx}_{tz}.png')
+        blocked[tx, tz] = np.asarray(mk) > 0; tiles.append((tx, tz))
+print('Kacheln', len(tiles))
+def free(x, z):
+    k = (int(x // TILE), int(z // TILE))
+    return k in blocked and not blocked[k][min(int(z - k[1] * TILE), 511), min(int(x - k[0] * TILE), 511)]
+
+# ---------- Gelaendenetz
+def terrain(x0, z0, size, res, tx, tz):
+    m = int(size / res) + 1; X, Z = np.meshgrid(x0 + np.arange(m) * res, z0 + np.arange(m) * res)
+    H, Zn, _ = ground(X, Z)
+    gx = np.gradient(H, res, axis=1); gz = np.gradient(H, res, axis=0); nr = np.stack([-gx, np.ones_like(H), -gz], -1); nr /= np.linalg.norm(nr, axis=-1)[..., None]
+    V = np.stack([X, H, Z], -1).reshape(-1, 3); uv = np.stack([(X - tx * TILE) / TILE, (Z - tz * TILE) / TILE], -1).reshape(-1, 2)
+    j, i = np.meshgrid(np.arange(m - 1), np.arange(m - 1), indexing='ij'); a = (j * m + i).ravel()
+    f = np.concatenate([np.column_stack([a, a + 1, a + m]), np.column_stack([a + 1, a + m + 1, a + m])]); zf = Zn.ravel()[f]
+    f = f[~((zf == 1).any(1) & (zf == 2).any(1))]
+    ms = meshes.setdefault((f'ground_{tx}_{tz}', int(x0), int(z0), int(size)), Mesh()); ms.add(V, nr.reshape(-1, 3), uv, (1, 1, 1), f)
+    for e in (np.arange(m), np.arange(m) + m * (m - 1), np.arange(m) * m, np.arange(m) * m + m - 1):     # Schuerzen gegen Spalten
+        lo = V[e].copy(); lo[:, 1] -= 2.5 if res < 5 else 9; k = np.arange(m - 1)
+        ms.add(np.concatenate([V[e], lo]), (0, 1, 0), np.concatenate([uv[e], uv[e]]), (1, 1, 1), np.concatenate([np.column_stack([k, k + 1, k + m]), np.column_stack([k + 1, k + m + 1, k + m])]))
+for tx, tz in tiles:
+    for a in range(4):
+        for b in range(4):
+            x0, z0 = tx * TILE + a * 128, tz * TILE + b * 128; dd = S.line.distance(box(x0, z0, x0 + 128, z0 + 128))
+            terrain(x0, z0, 128, 2 if dd < 45 else 8 if dd < 250 else 16, tx, tz)
+
+# ---------- Gebaeude
+WALLS = [(.93, .90, .82), (.90, .86, .76), (.95, .94, .90), (.86, .80, .70), (.82, .78, .74), (.93, .85, .70), (.80, .84, .82), (.88, .76, .66)]
+ROOFS = [(.52, .27, .19), (.45, .24, .18), (.38, .24, .20), (.34, .32, .32), (.56, .33, .23)]
+openline = shapely.union_all([LineString(S.P[a:b+1] + S.N[a:b+1] * (gap[a:b+1] / 2)[:, None]).buffer(6.5, cap_style='flat') for a, b in runs(~tun) if b > a])
+nb = 0
+for g, f in blds:
+    if g.intersects(openline): continue
+    g = g.simplify(.4); A = g.area
+    if A < 9 or g.geom_type != 'Polygon': continue
+    cl = f['class']; st_ = f['subtype']; c = g.centroid
+    H = f['height'] or (f['num_floors'] and f['num_floors'] * 3.0 + .8)
+    if not H: H = {'garage': 2.6, 'garages': 2.6, 'carport': 2.6, 'shed': 2.4, 'hut': 2.4, 'allotment_house': 2.5, 'apartments': 11.5, 'industrial': 9, 'house': 6.4, 'church': 14, 'office': 14}.get(cl) or (2.6 if A < 45 else 6.4 if A < 220 else 10 if A < 900 else 8.5)
+    H *= rng.uniform(.94, 1.06); ext = np.array(shapely.geometry.polygon.orient(g).exterior.coords)[:-1]
+    base = float(ground(ext[:, 0], ext[:, 1])[0].min()) ; mr = g.minimum_rotated_rectangle; rect = mr.geom_type == 'Polygon' and A / mr.area > .86
+    rs_ = f['roof_shape']; gable = rect and H < 16 and A > 50 and (rs_ in ('gabled', 'hipped', 'half_hipped', 'gambrel') or (rs_ is None and A < 420 and (st_ in ('residential', None))))
+    wc = WALLS[rng.integers(8)] if st_ in (None, 'residential') else [(.80, .80, .78), (.72, .74, .75), (.87, .84, .78)][rng.integers(3)]
+    seed = rng.random(); ms = M('building', c.x, c.y, 256); L = 0.; small = H < 3.2 or cl in ('greenhouse',)
+    if gable:
+        rc = np.array(shapely.geometry.polygon.orient(mr).exterior.coords)[:4]
+        if np.hypot(*(rc[1] - rc[0])) < np.hypot(*(rc[2] - rc[1])): rc = np.roll(rc, -1, 0)
+        ext = rc
+    for k in range(len(ext)):
+        p, q = ext[k], ext[(k + 1) % len(ext)]; e = q - p; ln = np.hypot(*e)
+        if ln < .05: continue
+        nr = np.array([e[1], 0, -e[0]]) / ln
+        ms.quad((p[0], base - 1.5, p[1]), (q[0], base - 1.5, q[1]), (q[0], base + H, q[1]), (p[0], base + H, p[1]), nr, (*wc, 0. if small else .1 + .9 * seed), ((0, -1.5), (ln, -1.5), (ln, H), (0, H)))
+    rcoll = np.array(ROOFS[rng.integers(5)]) if gable or rs_ in ('gabled', 'hipped') else np.array((.42, .41, .40)) * rng.uniform(.8, 1.2)
+    rm = M('vcol', c.x, c.y, 256)
+    if gable:
+        a, b, c_, d4 = rc; w = np.hypot(*(c_ - b)); rh = min(w * .5 * .85, 5.2); u = (b - a) / np.hypot(*(b - a)); v = (c_ - b) / w; o = .45; y = base + H; yo = y - o * rh / (w / 2)
+        m1, m2 = (a + d4) / 2 - u * o * .6, (b + c_) / 2 + u * o * .6; a1, b1, c1, d1 = a - v*o - u*o*.6, b - v*o + u*o*.6, c_ + v*o + u*o*.6, d4 + v*o - u*o*.6
+        n1 = np.array([-v[0] * rh, w / 2, -v[1] * rh]); n2 = np.array([v[0] * rh, w / 2, v[1] * rh]); P3 = lambda p, h_: (p[0], h_, p[1])
+        rm.quad(P3(a1, yo), P3(b1, yo), P3(m2, y + rh), P3(m1, y + rh), n1 / np.linalg.norm(n1), rcoll); rm.quad(P3(c1, yo), P3(d1, yo), P3(m1, y + rh), P3(m2, y + rh), n2 / np.linalg.norm(n2), rcoll)
+        for p, q, sgn in ((a, d4, -1), (b, c_, 1)):
+            ms.add([P3(p, y), P3(q, y), P3((p + q) / 2, y + rh)], (u[0] * sgn, 0, u[1] * sgn), (0, -5), (*wc, 0.), [[0, 1, 2]])
+    else:
+        t = earcut.triangulate_float64(ext, np.array([len(ext)], np.uint32)).reshape(-1, 3)
+        rm.add(np.column_stack([ext[:, 0], np.full(len(ext), base + H), ext[:, 1]]), (0, 1, 0), (0, 0), rcoll, t)
+    nb += 1
+print('Gebaeude', nb)
+
+# ---------- Baeume, Laternen, Masten, Schwellen als Instanzen
+inst = {'tree_a': [], 'tree_b': [], 'lamp': [], 'sleeper': [], 'mast': [], 'tunnel_lamp': [], 'hedge': []}
+cand = []
+for f in table('land'):
+    g = geom(f['geometry'])
+    if not g.intersects(corr): continue
+    if f['class'] == 'tree': cand.append((g.x, g.y, 1.))
+    elif f['class'] == 'tree_row':
+        for q in getattr(g, 'geoms', [g]):
+            if q.geom_type == 'LineString': cand += [(*q.interpolate(u).coords[0], 1.) for u in np.arange(0, q.length, 9)]
+    elif f['subtype'] in ('forest', 'shrub') and 'Polygon' in g.geom_type:
+        g = g.intersection(S.line.buffer(330))
+        if g.is_empty: continue
+        x0, y0, x1, y1 = g.bounds; k = int((x1 - x0) * (y1 - y0) / (75 if f['subtype'] == 'forest' else 55)); q = np.column_stack([rng.uniform(x0, x1, k), rng.uniform(y0, y1, k)])
+        q = q[shapely.contains_xy(g, q[:, 0], q[:, 1])]; cand += [(*p, 1.05 if f['subtype'] == 'forest' else .4) for p in q]
+for k in range(16000):         # Gaerten
+    i = rng.integers(n); a = rng.uniform(-170, 170); p = S.P[i] + S.N[i] * a
+    cand.append((*p, rng.uniform(.3, .75)))
+seen = set()
+for x, z, sc in cand:
+    k = (int(x // 3), int(z // 3))
+    if k in seen or not free(x, z): continue
+    seen.add(k); h = float(ground([x], [z])[0][0]); dd, i = kS.query((x, z))
+    if dd < 8 and not tun[i]: continue
+    inst['tree_b' if rng.random() < .2 else 'tree_a'].append((x, h - .15, z, sc * rng.uniform(.75, 1.25), rng.uniform(0, 6.28)))
+for f in table('infrastructure'):
+    if f['class'] == 'street_lamp':
+        g = geom(f['geometry']).centroid
+        if S.line.distance(g) < 300 and S.line.distance(g) > 4: inst['lamp'].append((g.x, float(ground([g.x], [g.y])[0][0]), g.y, 1., rng.uniform(0, 6.28)))
+have = cKDTree([(l[0], l[2]) for l in inst['lamp']] or [(0, 0)])
+for r in roads:
+    if r['c'] in ('residential', 'tertiary', 'secondary', 'primary') and r['g'].distance(S.line) < 220:
+        for u in np.arange(12, r['g'].length, 34):
+            p = np.array(r['g'].interpolate(u).coords[0]); q = np.array(r['g'].interpolate(u - 1).coords[0]); t = p - q; t /= np.hypot(*t) + 1e-9
+            p = p + np.array([-t[1], t[0]]) * (W_[r['c']] / 2 + 1.2)
+            if have.query(p)[0] > 28 and kS.query(p)[0] > 7: inst['lamp'].append((p[0], float(ground([p[0]], [p[1]])[0][0]), p[1], 1., math.atan2(-t[0], -t[1]) + math.pi))
+for T in (S, N):
+    for u in np.arange(.3, T.L, .65):
+        x, z = (np.interp(u, T.s, T.P[:, k]) for k in (0, 1)); i = min(int(u / STEP), len(T.P) - 1)
+        inst['sleeper'].append((x, float(np.interp(u, T.s, T.h)) - .21, z, 1., math.atan2(-T.T[i, 0], -T.T[i, 1])))
+u = 20.; plats = [(p['a'], p['b']) for _, p, _ in ST]
+while u < S.L - 5:
+    i = int(u / STEP); yaw = math.atan2(-S.T[i, 0], -S.T[i, 1])
+    if not tun[i]:
+        if any(abs(u - c[0]) < 7 for c in cross): u += 7; continue
+        q_ = S.P[i] + S.N[i] * ER[i]; inst['mast'].append((q_[0], rail[i], q_[1], ER[i], EL[i], gap[i], yaw))
+    u += 38
+for a, b in runs(tun):
+    for i in range(a + 2, b, 6): inst['tunnel_lamp'].append((S.P[i, 0] + S.N[i, 0] * (EL[i] + .1), rail[i] + 3.6, S.P[i, 1] + S.N[i, 1] * (EL[i] + .1), 1., math.atan2(-S.T[i, 0], -S.T[i, 1])))
+print({k: len(v) for k, v in inst.items()})
+
+# ---------- Fahrdaten je Richtung
+def direction(T, rev, idx_p):
+    o = -1 if rev else 1; P = T.P[::o]; H = T.h[::o]; s = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; L = s[-1]; f = (lambda u: L - u) if rev else (lambda u: u)
+    k = np.abs(gaussian_filter(T.k, 7))[::o]; tn = np.interp(T.ref, np.arange(n), tun.astype(float))[::o] > .5
+    own = np.interp(np.interp(T.ref, np.arange(n), S.s), [0, 5090, 5100, 7060, 7070, 1e5], [0, 0, 1, 1, 0, 0])[::o]
+    v = np.where(tn | (own > .5), 70, 60).astype(float); v = np.minimum(v, np.sqrt(1.35 / np.maximum(k, 1e-5)) * 3.6)
+    to_T = lambda u: np.interp(np.interp(u, S.s, np.arange(n)), T.ref, T.s)
+    for a, b in groups:
+        a, b = sorted((f(float(to_T(a))), f(float(to_T(b))))); v[(s > a - 45) & (s < b + 15)] = np.minimum(v[(s > a - 45) & (s < b + 15)], 50)
+    v = np.floor(v / 10) * 10; v = np.maximum(v, 20)
+    from scipy.ndimage import minimum_filter1d, maximum_filter1d
+    v = minimum_filter1d(v, 21)
+    lim = []       # Abschnitte mind. 70 m, sonst mit niedrigerem Nachbarn verschmelzen
+    r_ = [[0, v[0]]]
+    for i in range(1, len(v)):
+        if v[i] != r_[-1][1]: r_.append([i, v[i]])
+    ch = True
+    while ch:
+        ch = False
+        for j in range(1, len(r_) - 1):
+            if (r_[j+1][0] - r_[j][0]) * STEP < 200 and r_[j][1] > min(r_[j-1][1], r_[j+1][1]):
+                r_[j][1] = max(min(r_[j][1], r_[j-1][1]), min(r_[j][1], r_[j+1][1])) if r_[j][1] > max(r_[j-1][1], r_[j+1][1]) else min(r_[j-1][1], r_[j+1][1]); ch = True; break
+        r2 = [r_[0]]
+        for q in r_[1:]:
+            if q[1] != r2[-1][1]: r2.append(q)
+        r_ = r2
+    lim = [[float(s[i]), float(x)] for i, x in r_]
+    st = []
+    for e in (ST[::-1] if rev else ST):
+        p = e[idx_p]; a, b = sorted((f(p['a']), f(p['b']))); st.append(dict(name=e[0], a=round(a, 1), b=round(b, 1), stop=round(b - 3, 1), side=p['side'], far=round(p['far'], 2), roof=p['roof']))
+    sig = []
+    for a, b in groups:
+        a, b = sorted((f(float(to_T(a))), f(float(to_T(b))))); x = a - 14; ex = False
+        for q in st:
+            if q['a'] - 25 < x < q['b'] + 6: x = q['b'] + 1.5; ex = True
+        if x < a - 3 and x > 30: sig.append(dict(s=round(float(x), 1), a=round(a, 1), b=round(b, 1), exit=ex))
+    for q in st[:-1]:       # Ausfahrsignal in jeder Station
+        if not any(abs(g['s'] - q['b'] - 1.5) < 30 for g in sig): sig.append(dict(s=q['b'] + 1.5, a=0, b=0, exit=True))
+    sig.sort(key=lambda g: g['s'])
+    return dict(p=np.column_stack([P[:, 0], H, P[:, 1]]).round(3).ravel().tolist(), s=s.round(3).tolist(), length=float(L), tunnel=[[float(s[a]), float(s[b])] for a, b in runs(tn)], limits=lim, stations=st, signals=sig, xs=[round(f(float(to_T(c[0]))), 1) for c in cross])
+data = dict(east=direction(S, False, 1), west=direction(N, True, 2), portals=portals)
+ways = []
+for r in roads:
+    if r['c'] in ('primary', 'secondary', 'tertiary', 'residential', 'unclassified') and not r['b'] and not r['t'] and r['g'].distance(S.line) < 160 and r['g'].length > 60:
+        g = r['g']; c = np.array([g.interpolate(u).coords[0] for u in np.linspace(0, g.length, max(2, int(g.length / 6)))]); h, zn, _ = ground(c[:, 0], c[:, 1]); _, i = kS.query(c)
+        h = np.where(zn == 1, rail[i], h); xs_ = []
+        x = g.intersection(S.line)
+        for p in getattr(x, 'geoms', [x]):
+            if not p.is_empty and not tun[min(int(S.line.project(p.centroid) / STEP), n - 1)]: xs_.append([round(g.project(p.centroid), 1), round(S.line.project(p.centroid), 1)])
+        ways.append(dict(c=r['c'], w=W_[r['c']], p=np.column_stack([c[:, 0], h, c[:, 1]]).round(2).ravel().tolist(), x=xs_))
+data['ways'] = ways; data['tiles'] = tiles
+json.dump(data, open(os.path.join(ROOT, 'game', 'data', 'route.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+json.dump({k: np.asarray(v).round(3).ravel().tolist() for k, v in inst.items()}, open(os.path.join(OUT, 'inst.json'), 'w'), separators=(',', ':'))
+for w in ('east', 'west'):
+    print(w, 'Limits', [(int(a), int(b)) for a, b in data[w]['limits']], 'Signale', [(q['s'], q['exit']) for q in data[w]['signals']])
+# KML zur Kontrolle in Google Earth
+kml = ['<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>U6 Gerlingen - Feuerbach Bahnhof</name>']
+for nm, T, col in (('Gleis Richtung Feuerbach', S, 'ff00d7ff'), ('Gleis Richtung Gerlingen', N, 'ff0080ff')):
+    lo, la = xz2ll(*T.P.T); kml.append(f'<Placemark><name>{nm}</name><Style><LineStyle><color>{col}</color><width>3</width></LineStyle></Style><LineString><tessellate>1</tessellate><coordinates>' + ' '.join(f'{a:.6f},{b:.6f},0' for a, b in zip(lo, la)) + '</coordinates></LineString></Placemark>')
+for nm, p, _ in ST:
+    q = S.line.interpolate((p['a'] + p['b']) / 2); lo, la = xz2ll(q.x, q.y); kml.append(f'<Placemark><name>{nm}</name><Point><coordinates>{lo:.6f},{la:.6f},0</coordinates></Point></Placemark>')
+open(os.path.join(ROOT, 'packaging', 'u6-strecke.kml'), 'w').write(''.join(kml) + '</Document></kml>')
+# Binaerausgabe
+hdr = []; off = 0; tot = 0
+with open(os.path.join(OUT, 'world.bin'), 'wb') as fo:
+    for k, ms in meshes.items():
+        v, nr, uv, c, i = ms.done(); o = v.mean(0).round(); v = v - o
+        rec = dict(mat=k[0], o=o.tolist(), nv=len(v), ni=i.size, off=off); 
+        for a in (v.astype('<f4'), nr.astype('<f4'), uv.astype('<f4'), c.astype('<f4'), i.astype('<i4')): b = a.tobytes(); fo.write(b); off += len(b)
+        hdr.append(rec); tot += len(i)
+json.dump(hdr, open(os.path.join(OUT, 'world.json'), 'w')); print('Netze', len(hdr), 'Dreiecke', tot, 'MB', off / 1e6)

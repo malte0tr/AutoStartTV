@@ -1,0 +1,384 @@
+class_name DT8Car extends Node3D
+## Ein Wagen des DT 8.4 (Duewag 1985/86), Kopf bei -Z. Zwei Wagen Heck an Heck = eine Einheit.
+## Masse: 18,40 m x 2,65 m, Fussboden 1,00 m, zwei Doppeltueren je Seite.
+
+const L := 18.4
+const W := 1.325
+const FL := 1.0
+const H := 3.42
+const HALF := L / 2.0
+const DOORS := [-4.55, 4.35]       # Mitte der Tueren (z)
+const DW := 0.68                   # halbe Tuerbreite
+const BOGIES := [-5.9, 5.9]
+static var mats := {}
+
+var leaves := []                   # [Node, Seite(+1 rechts), Richtung]
+var wheels := []
+var dest: Array[Label3D] = []
+var head: Array[SpotLight3D] = []
+var lamps: Array[OmniLight3D] = []
+var headmat: StandardMaterial3D
+var tailmat: StandardMaterial3D
+var lever: Node3D
+var needle: Node3D
+var cab_text: Label3D
+var number := "3007"
+var fancy := true
+
+static func mat(n: String) -> StandardMaterial3D:
+	if mats.is_empty():
+		var d := {"yellow": [Color("f5b800"), 0.35, 0.0], "black": [Color("17181a"), 0.3, 0.0], "roof": [Color("8d9092"), 0.8, 0.0], "skirt": [Color("3a3d40"), 0.8, 0.0], "white": [Color("d9d9d4"), 0.7, 0.0],
+			"floor": [Color("55585c"), 0.9, 0.0], "seat": [Color("2f5e9e"), 0.95, 0.0], "seat2": [Color("b8bcc0"), 0.6, 0.0], "pole": [Color("f0b400"), 0.4, 0.0], "desk": [Color("2b2f33"), 0.75, 0.0], "desk2": [Color("4a5056"), 0.7, 0.0],
+			"steel": [Color("6b7075"), 0.4, 0.7], "rubber": [Color("101112"), 0.9, 0.0], "red": [Color("b5160f"), 0.5, 0.0], "green": [Color("1f8a3a"), 0.5, 0.0]}
+		for k in d:
+			var m := StandardMaterial3D.new()
+			m.albedo_color = d[k][0]
+			m.roughness = d[k][1]
+			m.metallic = d[k][2]
+			mats[k] = m
+		var g := StandardMaterial3D.new()
+		g.albedo_color = Color(0.10, 0.13, 0.14, 0.42)
+		g.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		g.roughness = 0.05
+		g.metallic = 0.3
+		g.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mats["glass"] = g
+		var ws := g.duplicate()
+		ws.albedo_color = Color(0.55, 0.65, 0.68, 0.07)
+		ws.metallic = 0.0
+		mats["screen"] = ws
+		var l := StandardMaterial3D.new()
+		l.albedo_color = Color(1, 0.97, 0.9)
+		l.emission_enabled = true
+		l.emission = Color(1, 0.95, 0.85)
+		l.emission_energy_multiplier = 1.4
+		mats["lamp"] = l
+	return mats[n]
+
+func _init(p_number := "3007", p_fancy := true) -> void:
+	number = p_number
+	fancy = p_fancy
+
+func _ready() -> void:
+	headmat = mat("lamp").duplicate()
+	tailmat = mat("red").duplicate()
+	tailmat.emission_enabled = true
+	tailmat.emission = Color(1, 0.05, 0.02)
+	_body()
+	_front()
+	_bogies()
+	if fancy: _interior()
+	_labels()
+
+# ---------------------------------------------------------------- Kasten
+func _body() -> void:
+	var b := MB.new()
+	var y := mat("yellow"); var k := mat("black"); var gl := mat("glass")
+	var wall := [[-HALF + 1.3, -7.55], [-7.55, -6.75], [-6.75, DOORS[0] - DW], [DOORS[0] + DW, -2.0], [-2.0, -0.1], [-0.1, 1.8], [1.8, DOORS[1] - DW], [DOORS[1] + DW, 6.95], [6.95, HALF - 0.12]]
+	for sx in [-1.0, 1.0]:
+		var ctr := Vector3(0, 2, 0)
+		var x: float = W * sx
+		var q := func(m: Material, z0: float, z1: float, y0: float, y1: float, xo := 0.0) -> void:
+			b.quad(m, Vector3(x + xo * sx, y0, z0), Vector3(x + xo * sx, y0, z1), Vector3(x + xo * sx, y1, z1), Vector3(x + xo * sx, y1, z0), Vector3(0, (y0 + y1) / 2, (z0 + z1) / 2))
+		for w in wall:
+			var z0: float = w[0]; var z1: float = w[1]
+			q.call(y, z0, z1, 0.62, 1.72)
+			q.call(y, z0, z1, 2.95, H - 0.12)
+			var solid: bool = absf(z0 + 7.55) < 0.01
+			if solid: q.call(y, z0, z1, 1.72, 2.95)
+			else:
+				q.call(k, z0, z0 + 0.09, 1.72, 2.95)
+				q.call(k, z1 - 0.09, z1, 1.72, 2.95)
+				q.call(k, z0 + 0.09, z1 - 0.09, 1.72, 1.80)
+				q.call(k, z0 + 0.09, z1 - 0.09, 2.87, 2.95)
+				q.call(gl, z0 + 0.09, z1 - 0.09, 1.80, 2.87, -0.02)
+				b.box(k, Vector3(minf(x, x - 0.03 * sx), 2.5, z0 + 0.09), Vector3(maxf(x, x - 0.03 * sx), 2.53, z1 - 0.09))
+			# Innenverkleidung
+			b.quad(mat("white"), Vector3(x - 0.06 * sx, FL, z0), Vector3(x - 0.06 * sx, FL, z1), Vector3(x - 0.06 * sx, 1.76, z1), Vector3(x - 0.06 * sx, 1.76, z0), Vector3(x * 2, 1.4, z0))
+			b.quad(mat("white"), Vector3(x - 0.06 * sx, 2.9, z0), Vector3(x - 0.06 * sx, 2.9, z1), Vector3(x - 0.06 * sx, 3.2, z1), Vector3(x - 0.06 * sx, 3.2, z0), Vector3(x * 2, 3.0, z0))
+		for dz in DOORS:       # Tuerportal
+			q.call(y, dz - DW, dz + DW, 3.02, H - 0.12)
+			q.call(k, dz - DW, dz + DW, 0.62, FL - 0.02)
+			for e in [-1.0, 1.0]:
+				b.quad(k, Vector3(x, FL, dz + e * DW), Vector3(x - 0.09 * sx, FL, dz + e * DW), Vector3(x - 0.09 * sx, 3.02, dz + e * DW), Vector3(x, 3.02, dz + e * DW), Vector3(x, 2, dz + e * 3))
+		# Schuerze, Dachkante
+		b.quad(mat("skirt"), Vector3(x * 0.985, 0.30, -HALF + 1.3), Vector3(x * 0.985, 0.30, -7.6), Vector3(x, 0.62, -7.6), Vector3(x, 0.62, -HALF + 1.3), ctr)
+		b.quad(mat("skirt"), Vector3(x * 0.985, 0.30, -4.1), Vector3(x * 0.985, 0.30, 4.1), Vector3(x, 0.62, 4.1), Vector3(x, 0.62, -4.1), ctr)
+		b.quad(mat("skirt"), Vector3(x * 0.985, 0.30, 7.6), Vector3(x * 0.985, 0.30, HALF - 0.12), Vector3(x, 0.62, HALF - 0.12), Vector3(x, 0.62, 7.6), ctr)
+		b.quad(mat("roof"), Vector3(x, H - 0.12, -HALF + 1.3), Vector3(x, H - 0.12, HALF - 0.12), Vector3(x * 0.72, H + 0.14, HALF - 0.12), Vector3(x * 0.72, H + 0.14, -HALF + 1.5), Vector3(0, 2, 0))
+	var c := Vector3(0, 2, 0)
+	b.quad(mat("roof"), Vector3(-W * 0.72, H + 0.14, -HALF + 1.5), Vector3(W * 0.72, H + 0.14, -HALF + 1.5), Vector3(W * 0.72, H + 0.14, HALF - 0.12), Vector3(-W * 0.72, H + 0.14, HALF - 0.12), c)
+	# Heck (Kurzkupplung): Wand mit Fenster
+	var zr := HALF - 0.12
+	b.quad(mat("yellow"), Vector3(-W, 0.62, zr), Vector3(W, 0.62, zr), Vector3(W, 1.8, zr), Vector3(-W, 1.8, zr), c)
+	b.quad(mat("yellow"), Vector3(-W, 2.87, zr), Vector3(W, 2.87, zr), Vector3(W * 0.9, H + 0.05, zr), Vector3(-W * 0.9, H + 0.05, zr), c)
+	for sx in [-1.0, 1.0]: b.quad(mat("yellow"), Vector3(sx * W, 1.8, zr), Vector3(sx * 0.6, 1.8, zr), Vector3(sx * 0.6, 2.87, zr), Vector3(sx * W, 2.87, zr), c)
+	b.quad(mat("glass"), Vector3(-0.6, 1.8, zr), Vector3(0.6, 1.8, zr), Vector3(0.6, 2.87, zr), Vector3(-0.6, 2.87, zr), c)
+	# Unterboden, Kupplung
+	b.box(mat("skirt"), Vector3(-1.25, 0.72, -HALF + 0.7), Vector3(1.25, FL - 0.03, HALF - 0.12))
+	b.box(mat("skirt"), Vector3(-1.0, 0.32, -3.6), Vector3(1.0, 0.72, 3.4))
+	b.box(mat("steel"), Vector3(-0.12, 0.62, HALF - 0.3), Vector3(0.12, 0.82, HALF + 0.42))
+	# Dachgeraete + Stromabnehmer
+	b.box(mat("roof"), Vector3(-0.75, H + 0.14, 3.0), Vector3(0.75, H + 0.42, 6.2))
+	b.box(mat("roof"), Vector3(-0.7, H + 0.14, -1.0), Vector3(0.7, H + 0.36, 1.4))
+	var pz := -4.6; var py := H + 0.16
+	for sx in [-0.45, 0.45]:
+		b.bar(mat("steel"), Vector3(sx, py, pz - 0.7), Vector3(sx, py, pz + 0.7), 0.03)
+		b.bar(mat("steel"), Vector3(sx, py + 0.05, pz + 0.6), Vector3(sx * 0.7, py + 0.72, pz - 0.75), 0.025)
+		b.bar(mat("steel"), Vector3(sx * 0.7, py + 0.72, pz - 0.75), Vector3(sx * 0.9, 4.96, pz + 0.05), 0.018)
+	b.bar(mat("black"), Vector3(-0.8, 4.97, pz), Vector3(0.8, 4.97, pz), 0.02)
+	b.bar(mat("black"), Vector3(-0.8, 4.97, pz + 0.25), Vector3(0.8, 4.97, pz + 0.25), 0.02)
+	b.bar(mat("steel"), Vector3(-0.31, py + 0.72, pz - 0.75), Vector3(0.31, py + 0.72, pz - 0.75), 0.03)
+	add_child(b.node())
+	# Tuerblaetter
+	for sx in [-1.0, 1.0]:
+		for dz in DOORS:
+			for e in [-1.0, 1.0]:
+				var d := MB.new()
+				var zi := 0.015; var zo := DW
+				var f := func(m: Material, a0: float, a1: float, y0: float, y1: float) -> void:
+					for off in [0.0, -0.045]: d.quad(m, Vector3(off * sx, y0, a0 * e), Vector3(off * sx, y0, a1 * e), Vector3(off * sx, y1, a1 * e), Vector3(off * sx, y1, a0 * e), Vector3((off * 2 + 0.045 if off < 0 else -1.0) * sx, (y0 + y1) / 2, 0.3 * e))
+				f.call(mat("yellow"), zi, zo, FL - 0.02, 1.62)
+				f.call(mat("yellow"), zi, zo, 2.87, 3.02)
+				f.call(mat("rubber"), 0.0, zi + 0.02, FL - 0.02, 3.02)
+				f.call(mat("black"), zi + 0.02, zi + 0.1, 1.62, 2.87)
+				f.call(mat("black"), zo - 0.1, zo, 1.62, 2.87)
+				f.call(mat("glass"), zi + 0.1, zo - 0.1, 1.62, 2.87)
+				var n := d.node()
+				n.position = Vector3((W - 0.01) * sx, 0, dz)
+				add_child(n)
+				leaves.append([n, sx, e, dz])
+
+func set_door(sx: float, t: float) -> void:
+	for l in leaves:
+		if l[1] == sx:
+			var out := clampf(t * 5.0, 0.0, 1.0)
+			var sl := smoothstep(0.12, 1.0, t)
+			l[0].position = Vector3((W - 0.01 + out * 0.075) * sx, 0, l[3] + l[2] * sl * (DW - 0.03))
+
+# ---------------------------------------------------------------- Kopf
+## Stirnprofil: [Hoehe, Tiefe hinter Bug, halbe Breite]
+const NOSE := [[0.30, 0.26, 0.98], [0.62, 0.05, 1.08], [1.05, 0.0, 1.12], [1.62, 0.06, 1.13], [2.88, 0.52, 1.10], [3.18, 0.66, 1.06], [3.46, 0.95, 0.95]]
+
+func _front() -> void:
+	var b := MB.new()
+	var c := Vector3(0, 2, -HALF + 3.0)
+	var zb := -HALF + 1.3
+	for i in NOSE.size() - 1:
+		var p: Array = NOSE[i]; var q: Array = NOSE[i + 1]
+		var z0: float = -HALF + p[1]; var z1: float = -HALF + q[1]
+		var m: Material = [mat("skirt"), mat("yellow"), mat("yellow"), mat("screen"), mat("black"), mat("yellow")][i]
+		if i == 3:
+			# Frontscheibe mit schwarzem Rahmen
+			var fr := 0.07
+			var P := func(u: float, t: float) -> Vector3: return Vector3(u * lerpf(p[2], q[2], t), lerpf(p[0], q[0], t), lerpf(z0, z1, t))
+			b.quad(m, P.call(-1 + fr, 0.05), P.call(1 - fr, 0.05), P.call(1 - fr, 0.96), P.call(-1 + fr, 0.96), c)
+			for r in [[-1.0, -1.0 + fr, 0.0, 1.0], [1.0 - fr, 1.0, 0.0, 1.0], [-1.0, 1.0, 0.0, 0.05], [-1.0, 1.0, 0.96, 1.0]]:
+				b.quad(mat("black"), P.call(r[0], r[2]), P.call(r[1], r[2]), P.call(r[1], r[3]), P.call(r[0], r[3]), c)
+				b.quad(mat("black"), P.call(r[0], r[2]) + Vector3(0, 0, 0.03), P.call(r[1], r[2]) + Vector3(0, 0, 0.03), P.call(r[1], r[3]) + Vector3(0, 0, 0.03), P.call(r[0], r[3]) + Vector3(0, 0, 0.03), Vector3(0, 2, -30))
+		else: b.quad(m, Vector3(-p[2], p[0], z0), Vector3(p[2], p[0], z0), Vector3(q[2], q[0], z1), Vector3(-q[2], q[0], z1), c)
+		if i != 3 and i > 0:
+			var o := Vector3(0, 0, 0.09)
+			b.quad(mat("desk"), Vector3(-p[2], p[0], z0) + o, Vector3(p[2], p[0], z0) + o, Vector3(q[2], q[0], z1) + o, Vector3(-q[2], q[0], z1) + o, Vector3(0, 2, -30))
+			for sx in [-1.0, 1.0]:
+				b.quad(mat("desk"), Vector3(sx * (p[2] - 0.05), p[0], z0), Vector3(sx * (W - 0.05), p[0], zb), Vector3(sx * (W * (0.8 if i == 5 else 1.0) - 0.05), q[0], zb), Vector3(sx * (q[2] - 0.05), q[0], z1), Vector3(sx * 30, 2, -HALF))
+		for sx in [-1.0, 1.0]:
+			var y0: float = p[0]; var y1: float = q[0]
+			var w0 := W * (0.985 if i == 0 else 1.0); var w1 := W * (0.80 if i == 5 else 1.0)
+			var sm: Material = mat("glass") if i == 3 else mat("skirt") if i == 0 else mat("black") if i == 4 else mat("yellow")
+			b.quad(sm, Vector3(sx * p[2], y0, z0), Vector3(sx * w0, y0, zb), Vector3(sx * w1, y1, zb), Vector3(sx * q[2], y1, z1), c)
+	b.quad(mat("roof"), Vector3(-0.95, 3.46, -HALF + 0.95), Vector3(0.95, 3.46, -HALF + 0.95), Vector3(W * 0.8, H + 0.14, -HALF + 1.5), Vector3(-W * 0.8, H + 0.14, -HALF + 1.5), c)
+	# Kupplung, Scheibenwischer, Spiegel
+	b.box(mat("steel"), Vector3(-0.14, 0.42, -HALF - 0.28), Vector3(0.14, 0.68, -HALF + 0.6))
+	b.box(mat("black"), Vector3(-0.2, 0.38, -HALF - 0.36), Vector3(0.2, 0.72, -HALF - 0.2))
+	b.bar(mat("black"), Vector3(0.15, 1.66, -HALF + 0.03), Vector3(0.62, 2.30, -HALF + 0.26), 0.012)
+	for sx in [-1.0, 1.0]:
+		b.bar(mat("black"), Vector3(sx * 1.2, 2.75, -HALF + 0.85), Vector3(sx * 1.42, 2.72, -HALF + 0.62), 0.015)
+		b.box(mat("black"), Vector3(sx * 1.42 - 0.03, 2.3, -HALF + 0.48), Vector3(sx * 1.42 + 0.03, 2.72, -HALF + 0.68))
+	add_child(b.node())
+	var hl := MB.new()
+	for sx in [-1.0, 1.0]:
+		hl.cyl(headmat, Vector3(sx * 0.78, 1.06, -HALF + 0.1), Vector3(sx * 0.78, 1.06, -HALF - 0.02), 0.11)
+		hl.cyl(tailmat, Vector3(sx * 0.50, 1.06, -HALF + 0.1), Vector3(sx * 0.50, 1.06, -HALF - 0.015), 0.075)
+	hl.cyl(headmat, Vector3(0, 3.3, -HALF + 0.8), Vector3(0, 3.3, -HALF + 0.70), 0.06)
+	add_child(hl.node())
+	for sx in [-0.78, 0.78]:
+		var sp := SpotLight3D.new()
+		sp.position = Vector3(sx, 1.15, -HALF - 0.1)
+		sp.rotation_degrees = Vector3(-3, 0, 0)
+		sp.spot_range = 90.0
+		sp.spot_angle = 24.0
+		sp.light_energy = 0.0
+		sp.light_color = Color(1, 0.95, 0.85)
+		add_child(sp)
+		head.append(sp)
+
+func set_lights(front: bool, energy: float, rear: bool) -> void:
+	headmat.emission_energy_multiplier = (1.0 + energy * 0.25) if front else 0.0
+	headmat.albedo_color = Color(1, 0.97, 0.9) if front else Color(0.5, 0.5, 0.5)
+	tailmat.emission_energy_multiplier = 1.6 if rear else 0.0
+	for h in head:
+		h.light_energy = energy if front else 0.0
+		h.visible = front and energy > 0.05
+
+func _labels() -> void:
+	var mk := func(p: Vector3, r: float, size: int, col: Color, txt := "") -> Label3D:
+		var l := Label3D.new()
+		l.position = p
+		l.rotation.y = r
+		l.font_size = size
+		l.pixel_size = 0.0022
+		l.modulate = col
+		l.outline_size = 0
+		l.text = txt
+		l.double_sided = false
+		add_child(l)
+		return l
+	var am := Color(1, 0.72, 0.15)
+	var f: Label3D = mk.call(Vector3(0, 3.035, -HALF + 0.565), PI, 92, am)
+	f.rotation = Vector3(0.42, PI, 0)
+	f.position.y = 3.03
+	dest.append(f)
+	for sx in [-1.0, 1.0]: dest.append(mk.call(Vector3(sx * (W + 0.004), 3.11, 0.9), sx * PI / 2, 60, Color(0.08, 0.08, 0.08)))
+	mk.call(Vector3(0, 0.84, -HALF + 0.018), PI, 70, Color(0.1, 0.1, 0.1), number)
+	for sx in [-1.0, 1.0]:
+		mk.call(Vector3(sx * (W + 0.004), 1.35, -7.15), sx * PI / 2, 76, Color(0.1, 0.1, 0.1), number)
+		mk.call(Vector3(sx * (W + 0.004), 1.35, 0.0), sx * PI / 2, 130, Color(0.1, 0.1, 0.1), "SSB")
+
+func set_dest(t: String) -> void:
+	dest[0].text = t
+	dest[0].font_size = 92 if t.length() < 14 else 70
+	for i in [1, 2]: dest[i].text = t
+
+# ---------------------------------------------------------------- Fahrwerk
+func _bogies() -> void:
+	for bz in BOGIES:
+		var b := MB.new()
+		for sx in [-0.95, 0.95]: b.box(mat("skirt"), Vector3(sx - 0.08, 0.32, -1.3), Vector3(sx + 0.08, 0.6, 1.3))
+		b.box(mat("skirt"), Vector3(-0.9, 0.35, -0.3), Vector3(0.9, 0.7, 0.3))
+		for sx in [-0.72, 0.72]: b.box(mat("rubber"), Vector3(sx - 0.06, 0.08, -0.55), Vector3(sx + 0.06, 0.2, 0.55))   # Magnetschienenbremse
+		var n := b.node()
+		n.position.z = bz
+		add_child(n)
+		for wz in [-0.9, 0.9]:
+			var w := MB.new()
+			for sx in [-1.0, 1.0]:
+				w.cyl(mat("steel"), Vector3(sx * 0.65, 0, 0), Vector3(sx * 0.79, 0, 0), 0.37, 20)
+				w.box(mat("skirt"), Vector3(sx * 0.72 - 0.075, -0.2, -0.04), Vector3(sx * 0.72 + 0.075, 0.2, 0.04))
+			w.cyl(mat("skirt"), Vector3(-0.7, 0, 0), Vector3(0.7, 0, 0), 0.08, 8)
+			var wn := w.node()
+			wn.position = Vector3(0, 0.37, bz + wz)
+			add_child(wn)
+			wheels.append(wn)
+
+func roll(ds: float) -> void:
+	for w in wheels: w.rotate_x(-ds / 0.37)
+
+# ---------------------------------------------------------------- Innenraum + Fuehrerstand
+func _interior() -> void:
+	var b := MB.new()
+	var zc := -7.15       # Fuehrerstandsrueckwand
+	b.quad(mat("floor"), Vector3(-W + 0.05, FL, -HALF + 0.6), Vector3(W - 0.05, FL, -HALF + 0.6), Vector3(W - 0.05, FL, HALF - 0.15), Vector3(-W + 0.05, FL, HALF - 0.15), Vector3(0, 0, 0))
+	b.quad(mat("white"), Vector3(-W + 0.05, 3.2, zc), Vector3(W - 0.05, 3.2, zc), Vector3(W - 0.05, 3.2, HALF - 0.15), Vector3(-W + 0.05, 3.2, HALF - 0.15), Vector3(0, 9, 0))
+	b.quad(mat("desk2"), Vector3(-W + 0.05, 3.16, -HALF + 0.75), Vector3(W - 0.05, 3.16, -HALF + 0.75), Vector3(W - 0.05, 3.2, zc), Vector3(-W + 0.05, 3.2, zc), Vector3(0, 9, 0))
+	for sx in [-0.62, 0.62]: b.box(mat("lamp"), Vector3(sx - 0.07, 3.15, zc + 0.4), Vector3(sx + 0.07, 3.19, HALF - 0.6))
+	# Rueckwand
+	b.box(mat("desk2"), Vector3(-W + 0.05, FL, zc - 0.03), Vector3(-0.35, 3.2, zc + 0.03))
+	b.box(mat("desk2"), Vector3(0.35, FL, zc - 0.03), Vector3(W - 0.05, 1.7, zc + 0.03))
+	b.box(mat("desk2"), Vector3(0.35, 2.8, zc - 0.03), Vector3(W - 0.05, 3.2, zc + 0.03))
+	b.box(mat("desk2"), Vector3(-0.35, FL, zc - 0.03), Vector3(0.35, 3.2, zc + 0.03))
+	# Sitze 2+2, Vis-a-vis; Haltestangen
+	for z0 in [-6.4, -2.9, -1.1, 0.7, 6.0, 7.8]:
+		for sx in [-1.0, 1.0]:
+			for e in [0.0, 1.0]:
+				var zz: float = z0 + e * 1.25 - 0.2
+				if zz > HALF - 0.6 or absf(zz - DOORS[0]) < 0.95 or absf(zz - DOORS[1]) < 0.95: continue
+				var x0: float = 0.32 * sx; var x1: float = 1.24 * sx
+				b.box(mat("seat"), Vector3(minf(x0, x1), 1.38, zz - 0.21), Vector3(maxf(x0, x1), 1.46, zz + 0.21))
+				b.box(mat("seat2"), Vector3(minf(x0, x1), 1.0, zz - 0.12), Vector3(maxf(x0, x1), 1.38, zz + 0.12))
+				var bz: float = zz + (0.22 if e > 0.5 else -0.27)
+				b.box(mat("seat"), Vector3(minf(x0, x1), 1.42, bz), Vector3(maxf(x0, x1), 1.98, bz + 0.05))
+	for dz in DOORS:
+		for sx in [-1.0, 1.0]:
+			for e in [-0.82, 0.82]: b.bar(mat("pole"), Vector3(sx * 1.0, FL, dz + e), Vector3(sx * 1.0, 3.2, dz + e), 0.018)
+		b.bar(mat("pole"), Vector3(0, FL, dz), Vector3(0, 3.2, dz), 0.02)
+	for sx in [-0.45, 0.45]: b.bar(mat("pole"), Vector3(sx, 2.95, zc + 0.4), Vector3(sx, 2.95, HALF - 0.5), 0.016)
+	# Fuehrerpult
+	var zd := -HALF + 0.42
+	b.quad(mat("desk"), Vector3(-1.05, 1.72, zd + 0.02), Vector3(1.05, 1.72, zd + 0.02), Vector3(1.12, 1.60, zd + 0.62), Vector3(-1.12, 1.60, zd + 0.62), Vector3(0, 0, 0))
+	b.box(mat("desk"), Vector3(-1.12, 1.45, zd + 0.60), Vector3(1.12, 1.60, zd + 0.63))
+	b.box(mat("desk"), Vector3(-1.1, FL, zd + 0.1), Vector3(1.1, 1.5, zd + 0.3))
+	b.quad(mat("desk2"), Vector3(-0.55, 1.71, zd + 0.13), Vector3(0.55, 1.71, zd + 0.13), Vector3(0.55, 1.93, zd + 0.03), Vector3(-0.55, 1.93, zd + 0.03), Vector3(0, 0, -30))
+	b.box(mat("desk"), Vector3(-0.57, 1.69, zd - 0.02), Vector3(0.57, 1.95, zd + 0.02))
+	for i in 9:
+		var m: Material = [mat("red"), mat("green"), mat("pole"), mat("seat2")][i % 4]
+		b.cyl(m, Vector3(0.35 + (i % 3) * 0.09, 1.62, zd + 0.30 + (i / 3) * 0.09), Vector3(0.35 + (i % 3) * 0.09, 1.675 - (i / 3) * 0.018, zd + 0.30 + (i / 3) * 0.09), 0.018, 10)
+	b.box(mat("seat"), Vector3(-0.27, 1.45, zc + -0.75), Vector3(0.27, 1.53, zc - 0.28))
+	b.box(mat("seat"), Vector3(-0.25, 1.5, zc - 0.3), Vector3(0.25, 2.15, zc - 0.2))
+	add_child(b.node())
+	for z in [-4.5, 0.0, 4.5]:
+		var o := OmniLight3D.new()
+		o.position = Vector3(0, 2.75, z)
+		o.omni_range = 5.5
+		o.light_color = Color(1, 0.96, 0.88)
+		o.light_energy = 0.8
+		o.visible = false
+		add_child(o)
+		lamps.append(o)
+	var cl := OmniLight3D.new()       # Pultbeleuchtung
+	cl.position = Vector3(0.0, 2.35, -HALF + 1.05)
+	cl.omni_range = 1.5
+	cl.light_energy = 0.12
+	cl.visible = false
+	add_child(cl)
+	lamps.append(cl)
+	# Tacho
+	var g := Node3D.new()
+	g.position = Vector3(-0.27, 1.823, zd + 0.082)
+	g.rotation.x = -0.427
+	add_child(g)
+	var face := MB.new()
+	face.cyl(mat("rubber"), Vector3(0, 0, -0.01), Vector3(0, 0, 0.002), 0.097, 28)
+	for i in 9:
+		var an := deg_to_rad(225.0 - i * 30.0)
+		var dirv := Vector3(cos(an), sin(an), 0)
+		face.bar(mat("white"), dirv * 0.078 + Vector3(0, 0, 0.004), dirv * 0.092 + Vector3(0, 0, 0.004), 0.0015)
+		var t := Label3D.new()
+		t.text = str(i * 10)
+		t.font_size = 32
+		t.pixel_size = 0.0005
+		t.outline_size = 0
+		t.position = dirv * 0.063 + Vector3(0, 0, 0.004)
+		g.add_child(t)
+	g.add_child(face.node())
+	needle = Node3D.new()
+	var nb := MB.new()
+	nb.bar(mat("red"), Vector3(-0.015, 0, 0.007), Vector3(0.075, 0, 0.007), 0.0022)
+	needle.add_child(nb.node())
+	g.add_child(needle)
+	cab_text = Label3D.new()
+	cab_text.position = Vector3(0.23, 1.822, zd + 0.088)
+	cab_text.rotation.x = -0.427
+	cab_text.font_size = 40
+	cab_text.pixel_size = 0.00058
+	cab_text.outline_size = 0
+	cab_text.modulate = Color(0.5, 1, 0.6)
+	cab_text.shaded = false
+	add_child(cab_text)
+	# Fahr-/Bremshebel
+	lever = Node3D.new()
+	lever.position = Vector3(-0.72, 1.62, zd + 0.38)
+	var lb := MB.new()
+	lb.bar(mat("steel"), Vector3.ZERO, Vector3(0, 0.17, 0), 0.012)
+	lb.bar(mat("rubber"), Vector3(-0.055, 0.18, 0), Vector3(0.055, 0.18, 0), 0.022)
+	lever.add_child(lb.node())
+	add_child(lever)
+
+func set_inner(on: bool) -> void:
+	for l in lamps: l.visible = on
+
+func set_cab(kmh: float, h: float, txt: String) -> void:
+	if needle == null: return
+	needle.rotation.z = deg_to_rad(225.0 - clampf(kmh, 0, 82) * 3.0)
+	lever.rotation.x = -h * 0.6
+	cab_text.text = txt

@@ -1,0 +1,560 @@
+class_name World extends Node3D
+## Statische Welt aus den Geodaten, Licht, Wetter, Signale, Fahrgaeste, Autos.
+
+var route: Dictionary
+var detail := 1.0             # Sichtweitenfaktor (Grafik: niedrig = 0,6)
+var sim: Sim
+var env: Environment
+var sun: DirectionalLight3D
+var sky: ProceduralSkyMaterial
+var night := 0.0
+var fog_on := false
+var rain: CPUParticles3D
+var day_ambient := 1.0
+var day_sun := 1.0
+var tun := 0.0
+var bmat: ShaderMaterial
+var sig_nodes := []
+var people := {}           # Stationsindex -> {mm, list}
+var ways := []
+var cars: MultiMeshInstance3D
+var carlist := []
+var lampmat: StandardMaterial3D
+var _opp: TrackPath
+var _t := 0.0
+
+const SKY := {"tag": [Color("3f77b8"), Color("b9cbd8"), 1.05, 0.5, Vector3(-46, 35, 0), Color(1, 0.96, 0.88), 0.0],
+	"abend": [Color("3a4a78"), Color("e8a56c"), 0.85, 0.42, Vector3(-9, 62, 0), Color(1, 0.68, 0.42), 0.45],
+	"nacht": [Color("05070f"), Color("1c2336"), 0.07, 0.34, Vector3(-50, -60, 0), Color(0.6, 0.7, 1), 1.0]}
+
+func build(p_route: Dictionary, p_sim: Sim, tod: String, weather: String) -> void:
+	route = p_route
+	sim = p_sim
+	_environment(tod, weather)
+	_static()
+	_instances()
+	_signals()
+	_signs()
+	_people()
+	_cars()
+
+# ---------------------------------------------------------------- Licht und Wetter
+func _environment(tod: String, weather: String) -> void:
+	var c: Array = SKY[tod]
+	night = c[6]
+	var gray := 0.0 if weather == "klar" else 0.75
+	env = Environment.new()
+	sky = ProceduralSkyMaterial.new()
+	var g := (c[1] as Color).lerp(Color.from_hsv(0.58, 0.06, (c[1] as Color).v * 0.85), gray)
+	sky.sky_top_color = (c[0] as Color).lerp(g, gray)
+	sky.sky_horizon_color = g
+	sky.ground_horizon_color = g
+	sky.ground_bottom_color = g.darkened(0.4)
+	sky.sun_angle_max = 6.0 if gray == 0.0 else 0.0
+	sky.sky_energy_multiplier = 1.0
+	var s := Sky.new()
+	s.sky_material = sky
+	env.background_mode = Environment.BG_SKY
+	env.sky = s
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = g.lerp(Color(0.75, 0.82, 0.95) * maxf(g.v, 0.3), 0.6)
+	day_ambient = c[3] * (1.25 if gray > 0.0 and tod != "nacht" else 1.0)
+	env.ambient_light_energy = day_ambient
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 3.2
+	env.tonemap_exposure = 1.0
+	env.glow_enabled = night > 0.2
+	env.glow_intensity = 0.5
+	env.glow_bloom = 0.05
+	env.fog_enabled = true
+	env.fog_light_color = g
+	env.fog_sky_affect = 0.0 if weather != "nebel" else 1.0
+	env.fog_density = {"klar": 0.00035, "regen": 0.0016, "nebel": 0.009}[weather]
+	fog_on = weather == "nebel"
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	sun = DirectionalLight3D.new()
+	sun.rotation_degrees = c[4]
+	sun.light_color = c[5]
+	day_sun = c[2] * (1.0 - gray * 0.8)
+	sun.light_energy = day_sun
+	sun.shadow_enabled = detail >= 1.0
+	sun.directional_shadow_max_distance = 160.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.shadow_bias = 0.05
+	sun.shadow_opacity = 1.0 - gray * 0.6
+	add_child(sun)
+	if weather == "regen":
+		rain = CPUParticles3D.new()
+		rain.amount = 1400
+		rain.lifetime = 0.7
+		rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		rain.emission_box_extents = Vector3(16, 1, 16)
+		rain.direction = Vector3.DOWN
+		rain.spread = 2.0
+		rain.initial_velocity_min = 17.0
+		rain.initial_velocity_max = 20.0
+		rain.local_coords = false
+		var q := BoxMesh.new()
+		q.size = Vector3(0.008, 0.45, 0.008)
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(0.75, 0.8, 0.88, 0.28) if night < 0.9 else Color(0.5, 0.55, 0.6, 0.18)
+		q.material = m
+		rain.mesh = q
+		add_child(rain)
+
+func update(dt: float, cam: Vector3, tunnel: bool) -> void:
+	_t += dt
+	tun = move_toward(tun, 1.0 if tunnel else 0.0, dt * 1.6)
+	env.ambient_light_energy = lerpf(day_ambient, 0.42, tun)
+	sun.light_energy = day_sun * (1.0 - tun)
+	sun.visible = tun < 0.99
+	if rain:
+		rain.global_position = cam + Vector3(0, 11, 0)
+		rain.emitting = not tunnel
+	_move_cars(dt, cam)
+
+# ---------------------------------------------------------------- Netze
+func _shader(n: String, p := {}) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/%s.gdshader" % n)
+	for k in p: m.set_shader_parameter(k, p[k])
+	return m
+
+func _static() -> void:
+	bmat = _shader("building", {"night": night})
+	var ms := {"building": bmat, "tunnel": _shader("tunnel"), "vcol": _shader("surface"), "platform": _shader("surface", {"grain": 0.03, "scale": 8.0, "rough": 0.85}),
+		"ballast": _shader("surface", {"grain": 0.32, "scale": 14.0}), "rail": _shader("surface", {"grain": 0.0, "rough": 0.35, "metal": 0.5}), "metal": _shader("surface", {"grain": 0.0, "rough": 0.6}), "wire": _shader("surface", {"grain": 0.0})}
+	var root: Node3D = load("res://world/static.scn").instantiate()
+	add_child(root)
+	for c: MeshInstance3D in root.get_children():
+		var n: String = c.get_meta("mat")
+		if n.begins_with("ground_"):
+			if not ms.has(n):
+				ms[n] = _shader("ground", {"map": load("res://ground/g_%s.png" % n.trim_prefix("ground_"))})
+			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		c.material_override = ms[n]
+		c.visibility_range_end = {"rail": 700.0, "wire": 260.0, "metal": 350.0, "platform": 900.0}.get(n, 2600.0)
+		if n in ["rail", "wire", "metal"]: c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if n == "tunnel": c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+
+func _std(c: Color, rough := 0.8, em := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = rough
+	if em > 0.0:
+		m.emission_enabled = true
+		m.emission = c
+		m.emission_energy_multiplier = em
+	return m
+
+func _chunks(mesh: Mesh, xf: Array, end: float, shadow := false, begin := 0.0) -> void:
+	var g := {}
+	for i in xf.size():
+		var o: Vector3 = xf[i].origin
+		var k := Vector2i(floori(o.x / 160.0), floori(o.z / 160.0))
+		if not g.has(k): g[k] = []
+		g[k].append(i)
+	for k in g:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = g[k].size()
+		var c := Vector3((k.x + 0.5) * 160.0, xf[g[k][0]].origin.y, (k.y + 0.5) * 160.0)
+		for j in g[k].size():
+			var t: Transform3D = xf[g[k][j]]
+			t.origin -= c
+			mm.set_instance_transform(j, t)
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.position = c
+		mi.visibility_range_end = end * detail if begin > 0.0 or end > 400.0 else end
+		mi.visibility_range_begin = begin
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+func _tree(conifer: bool, far := false) -> ArrayMesh:
+	var b := MB.new()
+	b.cyl(_std(Color("4a3b2c"), 0.95), Vector3(0, -0.3, 0), Vector3(0, 3.2, 0), 0.17, 6, false)
+	var r := ArrayMesh.new()
+	r = b.mesh()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 5
+	var blobs := [[Vector3(0, 5.2, 0), 2.3], [Vector3(1.2, 4.2, 0.6), 1.6], [Vector3(-1.2, 4.4, -0.5), 1.7], [Vector3(0.2, 4.0, -1.3), 1.5], [Vector3(-0.2, 6.6, 0.4), 1.5]]
+	if conifer: blobs = [[Vector3(0, 2.6, 0), 2.0], [Vector3(0, 4.6, 0), 1.6], [Vector3(0, 6.6, 0), 1.15], [Vector3(0, 8.4, 0), 0.7]]
+	if far: blobs = [[Vector3(0, 4.4, 0), 2.1]] if conifer else [[Vector3(0, 4.9, 0), 2.7]]
+	for bl in blobs:
+		var s := SphereMesh.new()
+		s.radius = bl[1]
+		s.height = bl[1] * (2.6 if conifer else 1.8)
+		s.radial_segments = 6 if far else 9
+		s.rings = 3 if far else 5
+		var a := s.get_mesh_arrays()
+		for i in a[Mesh.ARRAY_INDEX]:
+			var v: Vector3 = a[Mesh.ARRAY_VERTEX][i]
+			var j := 1.0 + 0.22 * sin(v.x * 5.1 + v.y * 3.7 + bl[0].x * 9.0) * cos(v.z * 4.3 + v.y * 2.1)
+			st.set_normal((v.normalized() + Vector3(0, 0.35, 0)).normalized())
+			var sh := clampf(0.62 + 0.38 * (v.y / bl[1]), 0.35, 1.0)
+			st.set_color(Color(sh, sh, sh))
+			st.add_vertex(v * j + bl[0])
+	st.commit(r)
+	var m := _std(Color("35502a") if conifer else Color("5a7a34"), 1.0)
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	r.surface_set_material(1, m)
+	return r
+
+func _instances() -> void:
+	var f := FileAccess.open("res://world/inst.dat", FileAccess.READ)
+	var d: Dictionary = f.get_var()
+	var rd := func(k: String) -> Array:
+		var a: PackedFloat32Array = d[k]
+		var r := []
+		for i in range(0, a.size(), 5): r.append(Transform3D(Basis(Vector3.UP, a[i + 4]).scaled(Vector3.ONE * a[i + 3]), Vector3(a[i], a[i + 1], a[i + 2])))
+		return r
+	for k in [["tree_a", false], ["tree_b", true]]:
+		var l: Array = rd.call(k[0])
+		_chunks(_tree(k[1]), l, 240.0, true)
+		_chunks(_tree(k[1], true), l, 950.0, false, 240.0)
+	var sl := BoxMesh.new()
+	sl.size = Vector3(2.4, 0.12, 0.25)
+	sl.material = _std(Color(0.5, 0.49, 0.46), 0.95)
+	_chunks(sl, rd.call("sleeper"), 160.0)
+	# Strassenlaternen
+	lampmat = _std(Color(1, 0.82, 0.55), 0.5, night * 3.5)
+	if night < 0.1: lampmat.albedo_color = Color(0.8, 0.8, 0.78)
+	var b := MB.new()
+	var gm := _std(Color("6d7376"), 0.6)
+	b.cyl(gm, Vector3.ZERO, Vector3(0, 6.2, 0), 0.06, 6, false)
+	b.bar(gm, Vector3(0, 6.2, 0), Vector3(0, 6.4, -1.2), 0.035)
+	b.box(lampmat, Vector3(-0.13, 6.3, -1.6), Vector3(0.13, 6.37, -1.0))
+	_chunks(b.mesh(), rd.call("lamp"), 700.0)
+	var tl := BoxMesh.new()
+	tl.size = Vector3(0.1, 0.12, 1.4)
+	tl.material = _std(Color(1, 0.95, 0.82), 0.5, 2.5)
+	_chunks(tl, rd.call("tunnel_lamp"), 500.0)
+	# Fahrleitungsmasten mit Auslegern ueber beide Gleise
+	var a: PackedFloat32Array = d.mast
+	var mast := _std(Color("5c6a62"), 0.7)
+	for i in range(0, a.size(), 7):
+		var mb := MB.new()
+		var er := a[i + 3]; var gp := a[i + 5]
+		mb.box(mast, Vector3(-0.1, -1.0, -0.1), Vector3(0.1, 6.9, 0.1))
+		mb.bar(mast, Vector3(0, 6.1, 0), Vector3(gp - er - 0.6, 6.1, 0), 0.045)
+		mb.bar(mast, Vector3(0, 6.85, 0), Vector3((gp - er) * 0.6, 6.1, 0), 0.02)
+		for q in [-er, gp - er]:
+			mb.bar(mast, Vector3(q, 6.1, 0), Vector3(q, 5.35, 0), 0.02)
+			mb.bar(mast, Vector3(q, 5.35, 0), Vector3(q, 5.0, 0), 0.012)
+		var n := mb.node()
+		n.transform = Transform3D(Basis(Vector3.UP, a[i + 6]), Vector3(a[i], a[i + 1], a[i + 2]))
+		n.visibility_range_end = 420.0
+		add_child(n)
+
+# ---------------------------------------------------------------- Signale, Tafeln
+func _signals() -> void:
+	for g in sim.signals:
+		var n := Node3D.new()
+		n.transform = sim.path.xf(g.s, 2.25)
+		add_child(n)
+		var b := MB.new()
+		var bk := _std(Color(0.05, 0.05, 0.06))
+		b.bar(_std(Color("70777a")), Vector3(0, -0.7, 0), Vector3(0, 2.6, 0), 0.05)
+		b.box(bk, Vector3(-0.2, 2.45, -0.12), Vector3(0.2, 3.35, 0.0))
+		n.add_child(b.node())
+		var mk := func(lo: Vector3, hi: Vector3, c: Color) -> MeshInstance3D:
+			var q := MB.new()
+			q.box(_std(c, 0.5, 3.0), lo, hi)
+			var o := q.node()
+			n.add_child(o)
+			return o
+		var tun_sig: bool = sim.in_tunnel(g.s)
+		var stop: MeshInstance3D; var go: MeshInstance3D
+		if tun_sig:       # Lichtsignal H0/H1
+			stop = mk.call(Vector3(-0.09, 2.6, 0.0), Vector3(0.09, 2.78, 0.03), Color(1, 0.05, 0.03))
+			go = mk.call(Vector3(-0.09, 2.95, 0.0), Vector3(0.09, 3.13, 0.03), Color(0.1, 1, 0.35))
+		else:             # Balkensignal F0/F1
+			stop = mk.call(Vector3(-0.14, 2.62, 0.0), Vector3(0.14, 2.69, 0.03), Color(1, 1, 1))
+			go = mk.call(Vector3(-0.035, 2.88, 0.0), Vector3(0.035, 3.18, 0.03), Color(1, 1, 1))
+		go.visible = false
+		g.node_stop = stop
+		g.node_go = go
+
+func signal_changed(g: Dictionary) -> void:
+	g.node_stop.visible = not g.go
+	g.node_go.visible = g.go
+
+func _label(p: Transform3D, txt: String, size: int, px: float, col: Color, par: Node3D = self) -> Label3D:
+	var l := Label3D.new()
+	l.text = txt
+	l.font_size = size
+	l.pixel_size = px
+	l.modulate = col
+	l.outline_size = 0
+	l.shaded = night < 0.5
+	l.double_sided = false
+	l.transform = p
+	l.visibility_range_end = 220.0
+	par.add_child(l)
+	return l
+
+func _signs() -> void:
+	var white := _std(Color(0.93, 0.93, 0.9), 0.7, 0.0)
+	var post := _std(Color("70777a"))
+	var blue := _std(Color("0c4da2"), 0.6, 0.25 + night * 0.5)
+	for l in sim.limits:
+		if l[0] > 30.0:
+			var n := Node3D.new()
+			n.transform = sim.path.xf(l[0], 2.2)
+			add_child(n)
+			var b := MB.new()
+			b.bar(post, Vector3(0, -0.7, -0.03), Vector3(0, 2.3, -0.03), 0.03)
+			b.box(_std(Color(0.98, 0.8, 0.05), 0.7, 0.15), Vector3(-0.2, 1.75, -0.02), Vector3(0.2, 2.25, 0.0))
+			n.add_child(b.node())
+			_label(Transform3D(Basis.IDENTITY, Vector3(0, 2.0, 0.012)), str(int(l[1] / 10)), 96, 0.0042, Color(0.05, 0.05, 0.05), n)
+	# Bahnsteigausstattung fuer beide Richtungen
+	for dn in ["east", "west"]:
+		var p: TrackPath = sim.path if (dn == "east") == sim.east else TrackPath.new(route[dn])
+		if (dn == "east") != sim.east: _opp = p
+		for st in route[dn].stations:
+			var sg := 1.0 if st.side == "r" else -1.0
+			var far: float = 1.42 + st.far
+			for k in 4:       # Stationsschilder
+				var u: float = lerpf(st.a + 9.0, st.b - 9.0, k / 3.0)
+				var t := p.xf(u, sg * (far - 0.35), 0.96)
+				var n := Node3D.new()
+				n.transform = t
+				add_child(n)
+				var m := MB.new()
+				for z in [-1.2, 1.2]: m.bar(post, Vector3(0, 0, z), Vector3(0, 2.65, z), 0.03)
+				m.box(blue, Vector3(-0.03, 2.05, -1.55), Vector3(0.03, 2.6, 1.55))
+				n.add_child(m.node())
+				for f in [-1.0, 1.0]: _label(Transform3D(Basis(Vector3.UP, f * PI / 2), Vector3(f * 0.035, 2.325, 0)), st.name, 96 if st.name.length() < 16 else 72, 0.0028, Color.WHITE, n)
+			var frame := _std(Color("4d555a"), 0.6)
+			var glass := DT8Car.mat("glass")
+			if st.roof:       # Wartehallen
+				for k in [0.3, 0.7]:
+					var n := Node3D.new()
+					n.transform = p.xf(lerpf(st.a, st.b, k), sg * (far - 0.15), 0.96)
+					n.scale.x = sg
+					add_child(n)
+					var m := MB.new()
+					for z in [-4.0, -1.35, 1.35, 4.0]: m.box(frame, Vector3(-0.06, 0, z - 0.05), Vector3(0.04, 2.6, z + 0.05))
+					m.quad(glass, Vector3(0, 0.3, -4), Vector3(0, 0.3, 4), Vector3(0, 2.4, 4), Vector3(0, 2.4, -4), Vector3(9, 1, 0))
+					m.box(frame, Vector3(-2.0, 2.58, -4.4), Vector3(0.1, 2.7, 4.4))
+					m.box(_std(Color("8a5a34"), 0.8), Vector3(-0.6, 0.42, -2.6), Vector3(-0.15, 0.48, -0.4))
+					m.box(lampmat, Vector3(-1.1, 2.54, -3.6), Vector3(-0.95, 2.58, 3.6))
+					n.add_child(m.node())
+			else:
+				var lm := _std(Color(1, 0.97, 0.88), 0.5, 2.0)
+				for k in 10:
+					var m := MB.new()
+					m.box(lm, Vector3(-0.08, 4.2, -2.6), Vector3(0.08, 4.28, 2.6))
+					var n := m.node()
+					n.transform = p.xf(lerpf(st.a + 4, st.b - 4, k / 9.0), sg * 2.6, 0.96)
+					add_child(n)
+					n.visibility_range_end = 400.0
+					if k % 3 == 1:
+						var o := OmniLight3D.new()
+						o.omni_range = 16.0
+						o.light_energy = 1.4
+						o.light_color = Color(1, 0.96, 0.88)
+						o.position = Vector3(0, 3.6, 0)
+						o.distance_fade_enabled = true
+						o.distance_fade_begin = 110.0
+						n.add_child(o)
+			if p == sim.path:       # Haltetafel
+				var n := Node3D.new()
+				n.transform = p.xf(st.stop + 0.6, sg * 1.95, 0.96)
+				add_child(n)
+				var m := MB.new()
+				m.bar(post, Vector3(0, 0, -0.03), Vector3(0, 2.2, -0.03), 0.025)
+				m.box(_std(Color(0.03, 0.03, 0.03)), Vector3(-0.17, 1.75, -0.02), Vector3(0.17, 2.2, 0.0))
+				n.add_child(m.node())
+				_label(Transform3D(Basis.IDENTITY, Vector3(0, 1.97, 0.012)), "H", 96, 0.004, Color.WHITE, n)
+
+# ---------------------------------------------------------------- Fahrgaeste
+var _pmesh: ArrayMesh
+
+func _people() -> void:
+	_pmesh = ArrayMesh.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var add := func(m: PrimitiveMesh, p: Vector3, c: Color) -> void:
+		var a := m.get_mesh_arrays()
+		for i in a[Mesh.ARRAY_INDEX]:
+			st.set_normal(a[Mesh.ARRAY_NORMAL][i])
+			st.set_color(c)
+			st.add_vertex(a[Mesh.ARRAY_VERTEX][i] + p)
+	var body := CapsuleMesh.new()
+	body.radius = 0.21; body.height = 0.78; body.radial_segments = 8; body.rings = 2
+	add.call(body, Vector3(0, 1.1, 0), Color(1, 1, 1))
+	for x in [-0.1, 0.1]:
+		var leg := CylinderMesh.new()
+		leg.top_radius = 0.09; leg.bottom_radius = 0.07; leg.height = 0.82; leg.radial_segments = 6; leg.rings = 1
+		add.call(leg, Vector3(x, 0.41, 0), Color(0.22, 0.22, 0.28))
+	for x in [-0.25, 0.25]:
+		var arm := CapsuleMesh.new()
+		arm.radius = 0.055; arm.height = 0.62; arm.radial_segments = 6; arm.rings = 1
+		add.call(arm, Vector3(x, 1.12, 0), Color(0.85, 0.85, 0.85))
+	var hd := SphereMesh.new()
+	hd.radius = 0.12; hd.height = 0.27; hd.radial_segments = 9; hd.rings = 5
+	add.call(hd, Vector3(0, 1.63, 0), Color(2.0, 1.55, 1.3))
+	st.commit(_pmesh)
+	var m := _std(Color.WHITE, 0.9)
+	m.vertex_color_use_as_albedo = true
+	_pmesh.surface_set_material(0, m)
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 66
+	for i in sim.stations.size():
+		var s: Dictionary = sim.stations[i]
+		_crowd(i, s, sim.path, s.wait, rg)
+	for s in route["west" if sim.east else "east"].stations: _crowd(-1, s, _opp, rg.randi_range(2, 14), rg)
+
+func _crowd(i: int, s: Dictionary, p: TrackPath, n: int, rg: RandomNumberGenerator) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = _pmesh
+	mm.instance_count = n + 14
+	var o := p.pos((s.a + s.b) / 2.0)
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.position = o
+	mi.visibility_range_end = 350.0
+	add_child(mi)
+	var sg := 1.0 if s.side == "r" else -1.0
+	var l := []
+	for k in n + 14:
+		var e := {"u": rg.randf_range(s.a + 6, s.b - 6), "q": sg * rg.randf_range(1.42 + 1.1, 1.42 + maxf(s.far - 0.5, 1.3)), "yaw": rg.randf_range(-1.2, 1.2) + sg * PI / 2, "h": rg.randf_range(0.88, 1.08), "on": k < n, "state": 0, "d": rg.randf_range(0.0, 5.0)}
+		mm.set_instance_color(k, Color.from_hsv(rg.randf(), rg.randf_range(0.1, 0.6), rg.randf_range(0.2, 0.75)))
+		l.append(e)
+		_place(mm, k, e, p, o)
+	if i >= 0: people[i] = {"mm": mm, "l": l, "o": o, "sg": sg, "n": n}
+
+func _place(mm: MultiMesh, k: int, e: Dictionary, p: TrackPath, o: Vector3) -> void:
+	if not e.on:
+		mm.set_instance_transform(k, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 0.001), Vector3(0, -50, 0)))
+		return
+	var t := p.xf(e.u, e.q, 0.96)
+	t.basis = Basis(Vector3.UP, atan2(-p.dir(e.u).x, -p.dir(e.u).z) + e.yaw).scaled(Vector3.ONE * e.h)
+	t.origin -= o
+	mm.set_instance_transform(k, t)
+
+## Ein- und Aussteigen, solange die Tueren offen sind. doors = Gleis-km der Tueren
+func board(dt: float, i: int, doors: Array, open: bool, outn: int) -> void:
+	if not people.has(i): return
+	var c: Dictionary = people[i]
+	if not c.has("t"): c.t = 0.0
+	if open:
+		c.t += dt
+	if c.t <= 0.0: return
+	for k in c.l.size():
+		var e: Dictionary = c.l[k]
+		if e.state == 3: continue
+		if not e.has("door"):
+			var best := 1e9
+			for d in doors:
+				if absf(d - e.u) < best:
+					best = absf(d - e.u)
+					e.door = d
+			if k >= c.n:       # Aussteiger
+				e.tu = e.u
+				e.tq = e.q
+				e.u = e.door
+				e.q = c.sg * 1.5
+		if k < c.n:
+			if not open: continue
+			if c.t < e.d * 0.5: continue
+			var du: float = e.door - e.u
+			var tq: float = c.sg * (2.6 if absf(du) > 0.6 else 1.2)
+			e.u = move_toward(e.u, e.door, dt * 1.5)
+			e.q = move_toward(e.q, tq, dt * 1.3)
+			e.yaw = c.sg * PI / 2 if absf(du) < 0.6 else (0.0 if du > 0 else PI)
+			if absf(e.q) < 1.25:
+				e.on = false
+				e.state = 3
+		else:
+			if k - c.n >= outn or (c.t < 0.8 + e.d * 0.5): continue
+			if not e.on and not open: continue
+			e.on = true
+			e.q = move_toward(e.q, e.tq, dt * 1.2)
+			if absf(e.q) > 2.4: e.u = move_toward(e.u, e.tu, dt * 1.3)
+			e.yaw = -c.sg * PI / 2 if absf(e.q) < 2.4 else (0.0 if e.tu > e.u else PI)
+			if absf(e.u - e.tu) < 0.05 and absf(e.q - e.tq) < 0.05: e.state = 3
+		_place(c.mm, k, e, sim.path, c.o)
+
+# ---------------------------------------------------------------- Strassenverkehr
+func _cars() -> void:
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 1983
+	for w in route.ways:
+		var pts := PackedVector3Array()
+		for i in range(0, w.p.size(), 3): pts.append(Vector3(w.p[i], w.p[i + 1], w.p[i + 2]))
+		var l := 0.0
+		var ls := PackedFloat32Array([0.0])
+		for i in range(1, pts.size()):
+			l += pts[i].distance_to(pts[i - 1])
+			ls.append(l)
+		if l < 40.0: continue
+		ways.append({"p": pts, "l": l, "s": ls, "w": w.w, "x": w.x})
+		var n := int(l / {"primary": 70.0, "secondary": 80.0, "tertiary": 120.0, "residential": 220.0, "unclassified": 160.0}[w.c] + rg.randf())
+		if night > 0.9: n = int(n * 0.5 + 0.3)
+		for k in n: carlist.append({"w": ways.size() - 1, "u": rg.randf() * l, "d": 1.0 if rg.randf() < 0.5 else -1.0, "v": rg.randf_range(8.0, 12.5), "c": 0.0})
+	var paint := _std(Color.WHITE, 0.3)
+	paint.vertex_color_use_as_albedo = true
+	var dk := _std(Color("14171a"), 0.15)
+	var st := MB.new()
+	st.box(paint, Vector3(-0.88, 0.3, -2.15), Vector3(0.88, 0.92, 2.15))
+	st.quad(paint, Vector3(-0.72, 1.45, -0.5), Vector3(0.72, 1.45, -0.5), Vector3(0.72, 1.45, 1.35), Vector3(-0.72, 1.45, 1.35), Vector3.ZERO)
+	for e in [[Vector3(-0.84, 0.92, -1.25), Vector3(0.84, 0.92, -1.25), Vector3(0.72, 1.45, -0.5), Vector3(-0.72, 1.45, -0.5)], [Vector3(-0.84, 0.92, 1.95), Vector3(0.84, 0.92, 1.95), Vector3(0.72, 1.45, 1.35), Vector3(-0.72, 1.45, 1.35)],
+		[Vector3(-0.84, 0.92, -1.25), Vector3(-0.84, 0.92, 1.95), Vector3(-0.72, 1.45, 1.35), Vector3(-0.72, 1.45, -0.5)], [Vector3(0.84, 0.92, -1.25), Vector3(0.84, 0.92, 1.95), Vector3(0.72, 1.45, 1.35), Vector3(0.72, 1.45, -0.5)]]:
+		st.quad(dk, e[0], e[1], e[2], e[3], Vector3(0, 1, 0.4))
+	for x in [-0.8, 0.8]:
+		for z in [-1.35, 1.35]: st.cyl(dk, Vector3(x - 0.1, 0.32, z), Vector3(x + 0.1, 0.32, z), 0.32, 10)
+		st.box(_std(Color(1, 0.98, 0.9), 0.4, 0.4 + night * 5.0), Vector3(x * 0.75 - 0.14, 0.6, -2.18), Vector3(x * 0.75 + 0.14, 0.74, -2.14))
+		st.box(_std(Color(0.8, 0.03, 0.02), 0.4, 0.2 + night * 2.0), Vector3(x * 0.8 - 0.12, 0.65, 2.14), Vector3(x * 0.8 + 0.12, 0.8, 2.18))
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = st.mesh()
+	mm.instance_count = carlist.size()
+	mm.custom_aabb = AABB(Vector3(-6000, -100, -4000), Vector3(12000, 800, 8000))
+	var pal := [Color("e8e8e6"), Color("1b1d20"), Color("8c9196"), Color("51585e"), Color("7d1a1a"), Color("22406e"), Color("c9ccce"), Color("3c4a3c")]
+	for i in carlist.size(): mm.set_instance_color(i, pal[rg.randi() % pal.size()])
+	cars = MultiMeshInstance3D.new()
+	cars.multimesh = mm
+	add_child(cars)
+
+func _move_cars(dt: float, cam: Vector3) -> void:
+	var tail := sim.s - sim.length()
+	for i in carlist.size():
+		var c: Dictionary = carlist[i]
+		var w: Dictionary = ways[c.w]
+		var target: float = c.v
+		for x in w.x:       # Bahnuebergang: warten, solange ein Zug naht
+			var dd: float = (x[0] - c.u) * c.d
+			if dd > 4.0 and dd < 22.0:
+				var km: float = x[1] if sim.east else sim.path.length - x[1]
+				var block := km > tail - 12.0 and km < sim.s + 130.0
+				for o in others: block = block or absf(o - x[1]) < 75.0
+				if block: target = 0.0 if dd < 13.0 else 3.0
+		c.c = move_toward(c.c, target, dt * (6.0 if target < c.c else 2.0))
+		c.u += c.c * c.d * dt
+		if c.u > w.l - 0.5: c.u = w.l - 0.5; c.d = -1.0
+		elif c.u < 0.5: c.u = 0.5; c.d = 1.0
+		var ls: PackedFloat32Array = w.s
+		var k := clampi(ls.bsearch(c.u) - 1, 0, ls.size() - 2)
+		var a: Vector3 = w.p[k]; var b: Vector3 = w.p[k + 1]
+		var p := a.lerp(b, (c.u - ls[k]) / maxf(ls[k + 1] - ls[k], 0.01))
+		if p.distance_squared_to(cam) > 640000.0 and _t > 1.0: continue
+		var f: Vector3 = (b - a).normalized() * c.d
+		if f.length_squared() < 0.5: continue
+		var r := f.cross(Vector3.UP).normalized()
+		cars.multimesh.set_instance_transform(i, Transform3D(Basis(r, r.cross(f), -f), p + r * (w.w * 0.25) + Vector3.UP * 0.03))
+
+var others: Array = []       # Gleis-km (Ost) entgegenkommender Zuege

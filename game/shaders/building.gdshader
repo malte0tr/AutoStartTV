@@ -1,0 +1,34 @@
+shader_type spatial;
+render_mode cull_back, diffuse_lambert, specular_schlick_ggx;
+uniform float night = 0.0;
+varying vec3 wn;
+float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+void vertex() { wn = NORMAL; }
+void fragment() {
+	vec3 col = COLOR.rgb;
+	float dist = length(VERTEX);
+	float rough = 0.95;
+	vec3 em = vec3(0.0);
+	col *= mix(0.72, 1.0, smoothstep(-0.2, 1.0, UV.y));        // Sockel
+	if (COLOR.a > 0.05 && UV.y > 0.2) {
+		vec2 cell = vec2(2.7, 3.0);
+		vec2 g = UV / cell;
+		vec2 id = floor(g);
+		vec2 p = (g - id) * cell;
+		float aa = max(fwidth(UV.x), fwidth(UV.y)) + 0.01;
+		vec2 lo = vec2(0.75, 0.95), hi = vec2(1.95, 2.35);
+		vec2 fr = smoothstep(lo - 0.12 - aa, lo - 0.12 + aa, p) * (1.0 - smoothstep(hi + 0.12 - aa, hi + 0.12 + aa, p));
+		vec2 gl = smoothstep(lo - aa, lo + aa, p) * (1.0 - smoothstep(hi - aa, hi + aa, p));
+		float r = h(id + COLOR.a * 91.0);
+		col = mix(col, vec3(0.92), fr.x * fr.y * 0.9);
+		float bar = 1.0 - (1.0 - smoothstep(0.02, 0.03 + aa, abs(p.x - 1.35))) * 0.8;
+		float w = gl.x * gl.y * bar;
+		col = mix(col, mix(vec3(0.13, 0.16, 0.19), vec3(0.55, 0.52, 0.47), step(0.72, r) * 0.6), w);
+		rough = mix(rough, 0.12, w);
+		em = w * step(0.62, h(id * 1.7 + COLOR.a * 37.0)) * mix(vec3(1.0, 0.72, 0.38), vec3(0.95, 0.9, 0.75), r) * night * 0.9;
+	}
+	ALBEDO = pow(col, vec3(2.0));
+	ROUGHNESS = rough;
+	SPECULAR = 0.4;
+	EMISSION = em;
+}
