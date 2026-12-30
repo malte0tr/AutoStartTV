@@ -5,6 +5,7 @@ uniform float grain = 0.06;
 uniform float scale = 3.0;
 uniform float rough = 0.95;
 uniform float metal = 0.0;
+uniform float wet = 0.0;
 varying vec3 wp;
 float h(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n3(vec3 x) {
@@ -20,6 +21,7 @@ void fragment() {
 	float big = n3(wp * 0.35) - 0.5;
 	vec3 c = COLOR.rgb * (1.0 + k * grain * 4.0 * fade + big * 0.10);
 	ALBEDO = pow(max(c, vec3(0.0)), vec3(2.0));
-	ROUGHNESS = rough;
+	ROUGHNESS = mix(rough, rough * 0.35, wet);
+	ALBEDO *= mix(1.0, 0.6, wet);
 	METALLIC = metal;
 }

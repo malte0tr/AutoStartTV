@@ -9,7 +9,8 @@ und weiteren Quellen: <https://github.com/tilezen/joerd/blob/master/docs/attribu
 
 **Ansagestimme**: Piper-Stimme „Kerstin (low)“, Datensatz CC0. <https://github.com/rhasspy/dataset-voice-kerstin>
 
-**Geräusche**: vollständig synthetisch erzeugt.
+**Geräusche und Vegetationstexturen**: vollständig selbst berechnet (`tools/build_audio.py`, `tools/make_textures.py`).
+Fremde Tonaufnahmen, etwa von SSB-Ansagen, sind nicht enthalten.
 
 „U6“, „SSB“ und Haltestellennamen dienen nur der Beschreibung. Kein Produkt der Stuttgarter Straßenbahnen AG.
 

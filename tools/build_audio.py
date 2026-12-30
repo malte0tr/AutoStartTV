@@ -1,74 +1,170 @@
-"""Ansagen (Piper-TTS, Stimme "Kerstin", CC0) und synthetische Betriebsgeraeusche -> game/audio/*.wav"""
-import os, sys, wave, unicodedata
+"""Ansagen und Betriebsgeraeusche -> game/audio/*.wav, game/data/ansagen.json
+
+Die Ansagen folgen dem Aufbau der SSB-Haltestellenansagen (Name - Umstieg - Ausstiegsseite nur links),
+gesprochen von der freien Piper-Stimme "Kerstin" (CC0). Es werden keine fremden Aufnahmen verwendet.
+Alle Geraeusche werden hier berechnet."""
+import json, os, sys, unicodedata, wave
 import numpy as np
-from scipy.signal import butter, sosfilt, resample_poly
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'game', 'audio'); os.makedirs(OUT, exist_ok=True)
-SR = 22050; rng = np.random.default_rng(4)
+from scipy.signal import butter, fftconvolve, resample_poly, sosfilt
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'game')
+OUT = os.path.join(ROOT, 'audio'); os.makedirs(OUT, exist_ok=True)
+SR = 22050; rng = np.random.default_rng(4); TAU = 2 * np.pi
 def save(n, x, peak=.8):
-    x = np.asarray(x, float); x = x / (np.abs(x).max() + 1e-9) * peak
+    x = np.asarray(x, float); x = x - x.mean(); x = x / (np.abs(x).max() + 1e-9) * peak
     with wave.open(f'{OUT}/{n}.wav', 'wb') as w: w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR); w.writeframes((x * 32767).astype('<i2').tobytes())
 def bp(x, lo, hi, o=2): return sosfilt(butter(o, [lo, hi], 'band', fs=SR, output='sos'), x)
-def t(d): return np.arange(int(d * SR)) / SR
-def noise(d): return rng.normal(0, 1, int(d * SR))
+def lp(x, f, o=2): return sosfilt(butter(o, f, 'low', fs=SR, output='sos'), x)
+def t(d): return np.arange(int(round(d * SR))) / SR
+def noise(d): return rng.normal(0, 1, int(round(d * SR)))
 def loop(x, f=.25):
+    """nahtlose Schleife: Ende gleichleistungs-ueberblendet auf den Anfang"""
     k = int(f * SR); a = np.linspace(0, 1, k); y = x[:-k].copy(); y[:k] = y[:k] * np.sqrt(a) + x[-k:] * np.sqrt(1 - a); return y
-def gong():
-    y = np.zeros(int(1.5 * SR))
-    for f, at in ((659.3, 0), (523.3, .38)):
-        q = t(1.5 - at); e = np.exp(-q * 4.2) * np.minimum(1, q * 200); y[-len(q):] += e * (np.sin(2*np.pi*f*q) + .35*np.sin(4*np.pi*f*q) * np.exp(-q*4) + .12*np.sin(2*np.pi*f*3.01*q) * np.exp(-q*8))
-    return y / np.abs(y).max() * .5
+def tone(hz, d, amps, base_phase=True):
+    """exakt periodische Schleife der Laenge d (alle Frequenzen auf ganze Perioden gerundet)"""
+    n = int(round(d * SR)); q = np.arange(n) / n; x = np.zeros(n)
+    for h, a in amps: x += a * np.sin(TAU * round(hz * h * d) * q + (rng.uniform(0, TAU) if base_phase else 0))
+    return x
 
-STOPS = {'gerlingen': 'Gerlingen', 'siedlung': 'Gerlingen Siedlung', 'breitwiesen': 'Breitwiesen', 'giebel': 'Giebel', 'salamanderweg': 'Salamanderweg', 'bergheimer_hof': 'Bergheimer Hof', 'wolfbusch': 'Wolfbusch',
-  'rastatter': 'Rastatter Straße', 'loewenmarkt': 'Löwen-Markt', 'landauer': 'Landauer Straße', 'pfostenwaeldle': 'Feuerbach Pfostenwäldle', 'sportpark': 'Sportpark Feuerbach', 'foehrich': 'Föhrich', 'wgp': 'Wilhelm-Geiger-Platz', 'feuerbach_bf': 'Feuerbach Bahnhof'}
-TXT = {f'next_{k}': f'Nächster Halt: {v}.' for k, v in STOPS.items()}
-TXT |= {f'stop_{k}': f'Haltestelle {v}.' if k != 'feuerbach_bf' else f'{v}.' for k, v in STOPS.items()}
-TXT |= {'exit_l': 'Ausstieg in Fahrtrichtung links.', 'exit_r': 'Ausstieg in Fahrtrichtung rechts.',
-  'xfer_giebel': 'Umsteigemöglichkeit zur Linie U dreizehn.', 'xfer_feuerbach': 'Umsteigemöglichkeit zur S-Bahn und zum Busverkehr.',
-  'line_east': 'Linie U sechs, in Richtung Flughafen, Messe.', 'line_west': 'Linie U sechs, in Richtung Gerlingen.',
-  'terminus': 'Endstation. Bitte alle aussteigen. Wir verabschieden uns von Ihnen und wünschen einen schönen Tag.',
-  'zurueck': 'Zurückbleiben bitte!', 'tuer_frei': 'Bitte die Türen freigeben.', 'verzoegerung': 'Sehr geehrte Fahrgäste, unsere Weiterfahrt verzögert sich um wenige Minuten. Wir bitten um Ihr Verständnis.',
-  'notbremse': 'Bitte halten Sie sich gut fest.'}
-def speech(voice):
+# ---------------------------------------------------------------- Ansagen: [(Sprechtext, Anzeigetext), ...]
+LEFT = ('Bitte links aussteigen.',) * 2
+ANS = {
+ 'gerlingen': [('Gerlingen.',) * 2, LEFT],
+ 'siedlung': [('Gerlingen, Siedlung.', 'Gerlingen, Siedlung.')],
+ 'breitwiesen': [('Gerlingen, Breitwiesen.', 'Gerlingen, Breitwiesen.')],
+ 'giebel': [('Weilimdorf, Giebel.',) * 2, ('Zur Linie U sechzehn bitte umsteigen.', 'Zur Linie U16 bitte umsteigen.')],
+ 'salamanderweg': [('Salamanderweg.',) * 2],
+ 'bergheimer_hof': [('Bergheimer Hof.',) * 2],
+ 'wolfbusch': [('Weilimdorf, Wolfbusch.',) * 2],
+ 'rastatter': [('Rastatter Straße.',) * 2],
+ 'loewenmarkt': [('Weilimdorf, Löwenmarkt.', 'Weilimdorf, Löwen-Markt.'), ('Zur Linie neunzig bitte umsteigen.', 'Zur Linie 90 bitte umsteigen.')],
+ 'landauer': [('Landauer Straße.',) * 2],
+ 'pfostenwaeldle': [('Feuerbach, Pfostenwäldle.',) * 2, ('Zur Linie U dreizehn bitte umsteigen.', 'Zur Linie U13 bitte umsteigen.')],
+ 'sportpark': [('Sportpark Feuerbach.',) * 2],
+ 'foehrich': [('Feuerbach, Föhrich.',) * 2],
+ 'wgp': [('Wilhelm-Geiger-Platz.',) * 2],
+ 'feuerbach_bf': [('Feuerbach, Bahnhof.', 'Feuerbach Bahnhof.'), ('Zur S-Bahn, und zu den Linien U dreizehn und U sechzehn bitte umsteigen.', 'Zur S-Bahn und zu den Linien U13 und U16 bitte umsteigen.')],
+ 'end_gerlingen': [('Endhaltestelle Gerlingen.',) * 2, ('Bitte aussteigen.',) * 2, ('Diese Fahrt endet hier.',) * 2],
+ 'verzoegerung': [('Sehr geehrte Fahrgäste.', 'Sehr geehrte Fahrgäste,'), ('Unsere Weiterfahrt verzögert sich um wenige Minuten.', 'unsere Weiterfahrt verzögert sich um wenige Minuten.'), ('Wir bitten um Ihr Verständnis.',) * 2],
+ 'zurueck': [('Bitte zurückbleiben.',) * 2]}
+def speech(voice, asr=None, only=None):
+    """Je Textteil mehrere Sprechproben. Mit asr (Ordner sherpa-onnx-whisper-small) gewinnt die am besten
+    erkannte Probe, sonst die mittlere Laenge."""
+    import difflib, re
     from piper import PiperVoice, SynthesisConfig
-    import onnxruntime
-    v = PiperVoice.load(voice); cfg = SynthesisConfig(length_scale=1.08, noise_scale=.5, noise_w_scale=.6)
-    for k, s in TXT.items():
+    v = PiperVoice.load(voice); sr = v.config.sample_rate; rec = None
+    if asr:
+        import sherpa_onnx
+        r_ = sherpa_onnx.OfflineRecognizer.from_whisper(encoder=asr + '/small-encoder.int8.onnx', decoder=asr + '/small-decoder.int8.onnx', tokens=asr + '/small-tokens.txt', language='de', num_threads=1)
+        def rec(x):
+            q = r_.create_stream(); q.accept_waveform(16000, np.concatenate([np.zeros(5000), x, np.zeros(9000)]).astype('f')); r_.decode_stream(q); return q.result.text
+    norm = lambda s: re.sub('[^a-zäöüß0-9]', '', s.lower().replace('dreizehn', '13').replace('sechzehn', '16').replace('neunzig', '90'))
+    def synth(s, ls, carrier):
+        cfg = SynthesisConfig(length_scale=ls, noise_scale=.45, noise_w_scale=.5); txt = 'Die Haltestelle heißt, ' + s if carrier else s
+        # NFC: espeak liefert "c"+Cedille, das Modell kennt nur das zusammengesetzte "ç"
+        ph = [list(unicodedata.normalize('NFC', ''.join(q))) for q in v.phonemize(txt)]
+        miss = {c for q in ph for c in q if c not in v.config.phoneme_id_map}; assert not miss, miss
+        y = [v.phoneme_ids_to_audio(v.phonemes_to_ids(q), cfg) for q in ph]
+        y = np.concatenate([a[0] if isinstance(a, tuple) else a for a in y])
+        if carrier:             # an der Kommapause trennen
+            w = 160; e = np.sqrt(np.mean(y[:len(y) // w * w].reshape(-1, w) ** 2, 1)); q = e < .02 * e.max(); best = (0, 0); i = int(.7 * sr / w)
+            while i < len(q) - 25:
+                j = i
+                while j < len(q) and q[j]: j += 1
+                if j - i > best[0]: best = (j - i, j)
+                i = max(j, i + 1)
+            if best[0] < 7: return None
+            y = y[max(0, best[1] * w - 400):]
+        g = np.abs(y) > .015 * np.abs(y).max()
+        return y[max(0, np.argmax(g) - 300):len(g) - np.argmax(g[::-1]) + 900]
+    def hf(y):                  # 20-ms-Rahmen: Pegel, Zischanteil
+        h = sosfilt(butter(4, 2600, 'high', fs=sr, output='sos'), y); f = lambda q: np.sqrt((q[:len(q) // 320 * 320].reshape(-1, 320) ** 2).mean(1)); return f(y), f(h)
+    def ich_laut():
+        """[ç] derselben Stimme aus "nicht": das Modell verschluckt ihn am Satzende"""
+        best = np.zeros(0)
+        for _ in range(8):
+            y = synth('Ich möchte nicht, wirklich wichtig.', 1.25, False); r, h = hf(y); q = (h > .012) & (h > .55 * r); i = 0
+            while i < len(q):
+                j = i
+                while j < len(q) and q[j]: j += 1
+                if (j - i) * 320 > len(best) and j - i < 12: best = y[i * 320:j * 320]
+                i = max(j, i + 1)
+        return best
+    def add_ich(y):
+        r, h = hf(y)
+        if ((h > .012) & (h > .55 * r))[-12:].sum() >= 3: return y
+        c = ich_laut(); print('   ich-Laut ergaenzt', round(len(c) / sr, 3), 's', flush=True); on = np.nonzero(r > .12 * r.max())[0][-1] * 320 + 160
+        y = y[:on].copy(); k = int(.03 * sr); a = np.linspace(0, 1, k); c = c * .16 * r.max() / np.sqrt((c ** 2).mean()); c[-k * 2:] *= np.linspace(1, 0, k * 2)
+        y[-k:] = y[-k:] * (1 - a) + c[:k] * a; return np.concatenate([y, c[k:], np.zeros(600)])
+    def say(s):
         takes = []
-        for _ in range(5):          # NFC: espeak liefert "c"+Cedille, das Modell kennt nur das zusammengesetzte "ç"
-            ph = [list(unicodedata.normalize('NFC', ''.join(q))) for q in v.phonemize(s)]
-            miss = {c for q in ph for c in q if c not in v.config.phoneme_id_map}; assert not miss, miss
-            y = [v.phoneme_ids_to_audio(v.phonemes_to_ids(q), cfg) for q in ph]
-            takes.append(np.concatenate([y_[0] if isinstance(y_, tuple) else y_ for y_ in y]))
-        x = sorted(takes, key=len)[3]; src = v.config.sample_rate
-        x = resample_poly(x, 441, 320) if src == 16000 else x
-        x = bp(x, 140, 7200, 1); x /= np.abs(x).max(); x = np.tanh(x * 1.6)
-        g = np.abs(x) > .02; a, b = np.argmax(g), len(g) - np.argmax(g[::-1]); x = x[max(0, a - 400):b + 2500]
-        if k.startswith('next_') or k in ('line_east', 'line_west', 'verzoegerung'): x = np.concatenate([gong() * .9, x])
-        save(k, x, .85); print(k, round(len(x) / SR, 2), 's')
+        for ls in (1.08, 1.16, 1.25) * (6 if rec else 2):
+            for carrier in ((False, True) if len(s) < 30 and rec else (False,)):
+                y = synth(s, ls, carrier)
+                if y is None or len(y) < .45 * sr: continue
+                score = difflib.SequenceMatcher(None, norm(s), norm(rec(y))).ratio() if rec else 0
+                takes.append((score, len(y), y))
+                if score >= .999: break
+            if takes and takes[-1][0] >= .999: break
+        if not rec: takes.sort(key=lambda q: q[1]); x = takes[len(takes) // 2]
+        else: x = max(takes, key=lambda q: q[0])
+        print('   %.2f' % x[0], s, flush=True); x = add_ich(x[2]) if s.endswith('ich.') else x[2]
+        x = resample_poly(x, 1410, 1000)        # 16 -> 22,05 kHz, dabei gut 2 % tiefer
+        x = bp(x, 85, 7600, 1); k = int(.012 * SR); x[:k] *= np.linspace(0, 1, k); x[-k:] *= np.linspace(1, 0, k)
+        return x / np.sqrt(np.mean(x[np.abs(x) > .05 * np.abs(x).max()] ** 2))
+    for k, parts in ANS.items():
+        if only and k not in only: continue
+        x = np.concatenate([np.concatenate([say(a), np.zeros(int(.5 * SR))]) for a, _ in parts])
+        save(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k, np.tanh(x * .2), .9); print(k, round(len(x) / SR, 2), 's', flush=True)
+json.dump({(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k): ' '.join(b for _, b in p) for k, p in ANS.items()}, open(os.path.join(ROOT, 'data', 'ansagen.json'), 'w'), ensure_ascii=False, indent=1)
+
+# ---------------------------------------------------------------- Geraeusche
+def modes(d, fs, dec, amps):
+    q = t(d); return sum(a * np.exp(-q * r) * np.sin(TAU * f * q + rng.uniform(0, 1)) for f, r, a in zip(fs, dec, amps))
 def fx():
-    save('gong', gong())
-    q = t(4.25)                                  # Fahrmotor: Grundton 200 Hz (Tonhoehe per pitch_scale)
-    save('motor', loop(sum(a * np.sin(2*np.pi*200*h*q + p) for h, a, p in ((1,1,0),(2,.55,1),(3,.3,2),(5,.22,.5),(7,.14,1.3),(12,.1,0),(12.5,.07,0))) + .12 * bp(noise(4.25), 200, 1500)), .6)
-    save('inverter', loop(sum(a * np.sin(2*np.pi*f*q) for f, a in ((400,.8),(800,.5),(1200,.45),(2000,.2),(2800,.12))) * (1 + .15*np.sin(2*np.pi*8*q))), .5)
-    n = noise(6.25); save('roll', loop(bp(n, 45, 380) * 1.6 + .35 * bp(n, 500, 2600) + .5 * bp(noise(6.25), 30, 90)), .7)
-    save('tunnel', loop(bp(noise(6.25), 60, 900) + .6 * bp(noise(6.25), 110, 190)), .6)
-    save('wind', loop(bp(noise(6.25), 250, 3000, 1) * (1 + .3 * np.sin(2*np.pi*t(6.25)/3))), .5)
-    q = t(.32); save('joint', (np.exp(-q * 38) * (np.sin(2*np.pi*72*q) + .5*np.sin(2*np.pi*190*q)) + .4*np.exp(-q*70)*bp(noise(.32), 300, 2500)), .8)
-    q = t(1.4); save('bell', np.exp(-q * 3.6) * sum(a*np.sin(2*np.pi*f*q) for f, a in ((1180,1),(2370,.6),(3190,.45),(4710,.3),(1187,.6))) * np.minimum(1, q * 900), .8)
-    q = t(1.1); save('horn', np.minimum(1, q*25) * np.minimum(1, (1.1-q)*12) * (np.sign(np.sin(2*np.pi*370*q))*.3 + np.sin(2*np.pi*370*q) + .9*np.sin(2*np.pi*466*q) + .3*np.sin(2*np.pi*740*q)), .8)
-    q = t(2.0); save('door_beep', (np.sin(2*np.pi*1950*q) + .3*np.sin(2*np.pi*3900*q)) * ((q * 4) % 1 < .5), .4)
-    q = t(1.5); e = np.minimum(1, q*8) * np.minimum(1, (1.5-q)*8); d = bp(noise(1.5), 250, 1800)*.5*e + .5*e*np.sin(2*np.pi*(120+25*np.sin(q*2))*q); d[-1800:] += 3*np.exp(-np.arange(1800)/SR*60)*bp(noise(.2), 60, 900)[:1800]; save('door_move', d, .6)
-    q = t(3.25); save('squeal', loop(sum(np.sin(2*np.pi*f*q + 2*np.sin(2*np.pi*5*q)) * a for f, a in ((2150,1),(3280,.5),(4350,.3))) + .5*bp(noise(3.25), 1800, 5000)), .4)
-    save('brake_rel', bp(noise(.9), 900, 7000) * np.exp(-t(.9) * 5), .5)
-    q = t(2.25); save('compressor', loop(np.sign(np.sin(2*np.pi*48*q))*.4 + np.sin(2*np.pi*96*q) + .5*bp(noise(2.25), 100, 800)), .5)
-    save('rain', loop(bp(noise(5.25), 900, 8000, 1) + .3 * bp(noise(5.25), 200, 900)), .5)
-    y = bp(noise(12.25), 80, 500, 1) * .25                    # Stadtatmosphaere mit Voegeln
-    for _ in range(26):
-        a = rng.uniform(0, 11); q = t(rng.uniform(.08, .2)); f0 = rng.uniform(2800, 4800); w = np.sin(np.pi*q/q[-1])**2*np.sin(2*np.pi*(f0 + rng.uniform(-900, 900)*np.sin(q*70))*q)*rng.uniform(.05, .22); i = int(a*SR); y[i:i+len(w)] += w
+    # Fahrmotor + Getriebe: drei Lagen, im Spiel nach Geschwindigkeit ueberblendet und in der Tonhoehe gefuehrt
+    save('motor_low', tone(110, 4, ((1, 1), (2, .7), (3, .45), (4, .25), (6, .2), (9, .1))) + .25 * loop(bp(noise(4.25), 60, 500)), .6)
+    save('motor_mid', tone(230, 4, ((1, .7), (2, .8), (3, .35), (5, .3), (5.03, .25), (8, .12))) + .2 * loop(bp(noise(4.25), 200, 1200)), .6)
+    save('motor_high', tone(420, 4, ((1, .5), (2, .8), (2.02, .5), (3, .35), (4, .25), (6, .1))) + .25 * loop(bp(noise(4.25), 400, 2600)), .5)
+    save('inverter', tone(400, 2, ((1, .7), (2, .6), (3, .5), (5, .22), (7, .12))) * (1 + .12 * np.sin(TAU * 16 * np.arange(2 * SR) / (2 * SR))), .5)
+    # Rollen: Fahrzeugkasten (tief), Schiene (mittel), Zischen (hoch), langsam moduliert
+    n = noise(8.25); wob = 1 + .18 * np.sin(TAU * t(8.25) * .5) + .1 * np.sin(TAU * t(8.25) * 1.25)
+    save('roll', loop((bp(n, 38, 140) * 2.2 + bp(n, 160, 520) + .28 * bp(n, 700, 1900)) * wob), .7)
+    save('roll_hi', loop(bp(noise(6.25), 900, 5200) * (1 + .15 * np.sin(TAU * t(6.25) * .8))), .5)
+    save('tunnel', loop(bp(noise(6.25), 55, 420) + .9 * bp(noise(6.25), 95, 150) + .3 * bp(noise(6.25), 500, 1500)), .6)
+    save('wind', loop(lp(bp(noise(6.25), 250, 2600, 1), 1800) * (1 + .3 * np.sin(TAU * t(6.25) / 3))), .5)
+    for i in range(3):          # Schienenstoss / Weiche: Doppelschlag eines Drehgestells
+        def hit(g): return g * (modes(.4, (58 + 6 * i, 127, 240, 610), (22, 30, 45, 80), (1, .7, .35, .15)) + .5 * np.exp(-t(.4) * 90) * bp(noise(.4), 250, 2600))
+        y = np.zeros(int(.6 * SR)); a = hit(1); y[:len(a)] += a; k = int(.13 * SR); y[k:k + len(a)] += hit(.8)[:len(y) - k]; save(f'joint{i}', y, .8)
+    # Glocke: angeschlagene Schale mit Schwebung, zwei Schlaege
+    b = modes(1.6, (1046, 1052, 2140, 2875, 3920, 5230), (3, 3.2, 5, 6.5, 9, 13), (1, .6, .7, .5, .35, .2)) + .5 * np.exp(-t(1.6) * 220) * noise(1.6)
+    y = np.zeros(int(1.95 * SR)); y[:len(b)] += b; k = int(.33 * SR); y[k:k + len(b)] += .9 * b[:len(y) - k]; save('bell', y, .75)
+    q = t(1.0); e = np.minimum(1, q * 30) * np.minimum(1, (1.0 - q) * 14)
+    save('horn', lp(np.tanh(1.8 * (np.sin(TAU * 370 * q + .4 * np.sin(TAU * 370 * q)) + .9 * np.sin(TAU * 466 * q + .4 * np.sin(TAU * 466 * q)))), 3200) * e, .75)
+    q = t(2.1); save('door_beep', lp(np.tanh(2 * np.sin(TAU * 1250 * q)), 4500) * np.clip(np.minimum((q * 3 % 1) * 60, (.5 - q * 3 % 1) * 60), 0, 1), .45)
+    # Schwenkschiebetuer: Entriegeln, Antrieb, Endlage
+    y = np.zeros(int(1.9 * SR)); c = modes(.25, (180, 420, 900, 1700), (30, 40, 60, 90), (1, .6, .5, .3)) + .4 * np.exp(-t(.25) * 70) * noise(.25)
+    y[:len(c)] += .6 * c; q = t(1.35); run = (np.sin(TAU * np.cumsum(90 + 55 * np.sin(np.pi * q / 1.35)) / SR) * .35 + .35 * bp(noise(1.35), 300, 1600)) * np.minimum(1, q * 10) * np.minimum(1, (1.35 - q) * 6)
+    k = int(.12 * SR); y[k:k + len(run)] += run; k = int(1.45 * SR); m = min(len(c), len(y) - k); y[k:k + m] += 1.1 * c[:m]; save('door_move', y, .65)
+    q = t(3.0); save('squeal', loop(sum(a * np.sin(TAU * f * t(3.25) + 1.5 * np.sin(TAU * r * t(3.25))) for f, a, r in ((1830, 1, 6.3), (2710, .55, 4.1), (3960, .25, 7.7))) * (1 + .4 * np.sin(TAU * 3 * t(3.25))) + .8 * bp(noise(3.25), 1500, 4500)), .4)
+    save('brake', loop(bp(noise(3.25), 350, 2200) * (1 + .35 * np.sin(TAU * 9 * t(3.25))) + .5 * bp(noise(3.25), 90, 240)), .5)
+    save('brake_rel', bp(noise(.8), 1200, 7500) * np.exp(-t(.8) * 6) * np.minimum(1, t(.8) * 80), .45)
+    save('magnet', modes(.6, (95, 210, 480, 1100), (9, 14, 22, 40), (1, .8, .5, .3)) + .3 * np.exp(-t(.6) * 25) * noise(.6), .8)
+    save('compressor', tone(47, 2, ((1, .6), (2, 1), (3, .5), (4, .5), (6, .25), (9, .15))) + .35 * loop(bp(noise(2.25), 150, 900)), .5)
+    save('hvac', loop(bp(noise(6.25), 70, 700, 1)) + tone(100, 6, ((1, .12), (2, .08))), .5)
+    save('rain', loop(bp(noise(6.25), 1200, 8500, 1) + .25 * bp(noise(6.25), 200, 900)), .5)
+    y = lp(noise(16.25), 420, 1) * .35 * (1 + .4 * np.sin(TAU * t(16.25) / 8))
+    for _ in range(22):         # Vogelrufe: kurze Triller
+        a, f0, c = rng.uniform(0, 14.5), rng.uniform(2600, 4600), rng.integers(2, 6); g = rng.uniform(.03, .13)
+        for j in range(c):
+            q = t(rng.uniform(.05, .11)); w = np.sin(np.pi * q / q[-1]) ** 2 * np.sin(TAU * np.cumsum(f0 + rng.uniform(-700, 900) * q / q[-1]) / SR) * g; i = int((a + j * .13) * SR); y[i:i + len(w)] += w
     save('ambience', loop(y), .5)
-    q = t(.09); save('click', np.exp(-q*90)*bp(noise(.09), 500, 5000), .6); q = t(.5); save('warn', np.sin(2*np.pi*(880)*q)*((q*8)%1<.6), .5)
-    q = t(3.0); y = np.zeros(len(q))                        # Murmeln am Bahnsteig
-    for _ in range(14): y += np.roll(bp(noise(3.0), 180, 900) * np.clip(np.sin(2*np.pi*rng.uniform(2, 5)*q + rng.uniform(0, 6)), 0, 1), int(rng.integers(len(q))))
+    y = lp(noise(16.25), 300, 1) * .35 * (1 + .3 * np.sin(TAU * t(16.25) / 8))      # Nacht: Grillen
+    q = t(16.25); y += .05 * np.sin(TAU * 4300 * q) * (np.sin(TAU * 22 * q) > .2) * (np.sin(TAU * .75 * q) > .1); save('ambience_night', loop(y), .4)
+    q = t(3.25); y = np.zeros(len(q))
+    for _ in range(16): f0 = rng.uniform(110, 230); y += bp(np.sign(np.sin(TAU * f0 * q)) + noise(3.25) * .3, rng.uniform(300, 500), rng.uniform(900, 1700)) * np.clip(np.sin(TAU * rng.uniform(2, 5) * q + rng.uniform(0, 6)), 0, 1)
     save('crowd', loop(y), .4)
-fx()
-if len(sys.argv) > 1: speech(sys.argv[1])
+    save('click', modes(.08, (900, 2100, 3600), (70, 90, 120), (1, .7, .4)), .5)
+    q = t(.55); save('warn', np.sin(TAU * 700 * q) * ((q * 5.4) % 1 < .55) * np.minimum(1, (.55 - q) * 40), .5)
+if __name__ == '__main__':      # build_audio.py [fx] [speech <stimme.onnx> [asr-ordner] [schluessel,...]]
+    if len(sys.argv) < 2 or sys.argv[1] == 'fx': fx()
+    elif sys.argv[1] == 'speech': speech(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None, sys.argv[4].split(',') if len(sys.argv) > 4 else None)

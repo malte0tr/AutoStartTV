@@ -142,7 +142,7 @@ for a, b in runs(tun):
 # Bruecken
 for a, b in runs(bri):
     I = np.arange(max(a - 2, 0), b + 3)
-    sweep('vcol', I, [(EL - .3, .9), (EL - .3, -1.7), (ER + .3, -1.7), (ER + .3, .9), (ER + .1, .9), (ER + .1, -.76), (EL - .1, -.76), (EL - .1, .9)], CONC, closed=True)
+    sweep('concrete', I, [(EL - .3, .9), (EL - .3, -1.7), (ER + .3, -1.7), (ER + .3, .9), (ER + .1, .9), (ER + .1, -.76), (EL - .1, -.76), (EL - .1, .9)], CONC, closed=True)
     if not short[a]:
         for i in range(a + 6, b - 4, 9):
             for q in (EL[i] + .8, ER[i] - .8):
@@ -150,7 +150,7 @@ for a, b in runs(bri):
                 for an in range(8):
                     a0, a1 = an * math.pi / 4, (an + 1) * math.pi / 4; r_ = .45
                     p0, p1 = [(p[0] + r_ * math.cos(t), p[1] + r_ * math.sin(t)) for t in (a0, a1)]; am = (a0 + a1) / 2
-                    M('vcol', *p, 256).quad((p0[0], y0, p0[1]), (p1[0], y0, p1[1]), (p1[0], y1, p1[1]), (p0[0], y1, p0[1]), (math.cos(am), 0, math.sin(am)), CONC)
+                    M('concrete', *p, 256).quad((p0[0], y0, p0[1]), (p1[0], y0, p1[1]), (p1[0], y1, p1[1]), (p0[0], y1, p0[1]), (math.cos(am), 0, math.sin(am)), CONC)
 # Stuetzmauern im Trog
 gdem = {sd: R.dem(*(S.P + S.N * (e + o)[:, None]).T) for sd, e, o in (('r', ER, 2.), ('l', EL, -2.))}
 for sd, E, sg in (('r', ER, 1), ('l', EL, -1)):
@@ -159,7 +159,7 @@ for sd, E, sg in (('r', ER, 1), ('l', EL, -1)):
     for a, b in runs(m):
         if b - a < 3: continue
         I = np.arange(max(a - 1, 0), min(b + 2, n))
-        sweep('vcol', I, [(E, -.8), (E, top), (E + sg * 5.2, top - .45), (E + sg * 5.6, top - 2.)], CONC)
+        sweep('concrete', I, [(E, -.8), (E, top), (E + sg * 5.2, top - .45), (E + sg * 5.6, top - 2.)], CONC)
         sweep('metal', I, [(E + sg * .3, top + .95), (E + sg * .3, top + 1.0)], (.45, .47, .46)); sweep('metal', I, [(E + sg * .3, top + .5), (E + sg * .3, top + .54)], (.45, .47, .46))
 # Portale
 portals = []
@@ -169,9 +169,9 @@ for a, b in runs(tun):
         p, nr, t = S.P[i], S.N[i], S.T[i] * inw; y = rail[i]
         gtop = max(R.ground[i] - y, 6.5) + 1.1
         W = lambda q, h_, l=0.: (p[0] + nr[0] * q + t[0] * l, y + h_, p[1] + nr[1] * q + t[1] * l)
-        ms = M('vcol', *p, 256); nn = (-t[0], 0, -t[1]); l, r_ = EL[i], ER[i]
-        ms.quad(W(l - 9, -1), W(l, -1), W(l, gtop), W(l - 9, gtop - 2.5), nn, CONC); ms.quad(W(r_, -1), W(r_ + 9, -1), W(r_ + 9, gtop - 2.5), W(r_, gtop), nn, CONC)
-        ms.quad(W(l, TOP), W(r_, TOP), W(r_, gtop), W(l, gtop), nn, CONC)
+        ms = M('concrete', *p, 256); nn = (-t[0], 0, -t[1]); l, r_ = EL[i], ER[i]
+        uvp = ((0, 0), (9, 0), (9, gtop), (0, gtop)); ms.quad(W(l - 9, -1), W(l, -1), W(l, gtop), W(l - 9, gtop - 2.5), nn, CONC, uvp); ms.quad(W(r_, -1), W(r_ + 9, -1), W(r_ + 9, gtop - 2.5), W(r_, gtop), nn, CONC, uvp)
+        ms.quad(W(l, TOP), W(r_, TOP), W(r_, gtop), W(l, gtop), nn, CONC, ((0, 0), (r_ - l, 0), (r_ - l, gtop - TOP), (0, gtop - TOP)))
         ms.quad(W(l - 1, gtop), W(r_ + 1, gtop), W(r_ + 1, gtop, .6), W(l - 1, gtop, .6), (0, 1, 0), CONC)
         ms.quad(W(l - 1.5, 6.45, -.0), W(r_ + 1.5, 6.45, 0), W(r_ + 1.5, 6.6, 7), W(l - 1.5, 6.6, 7), (0, 1, 0), CONC)
         portals.append(float(S.s[i]))
@@ -259,7 +259,19 @@ for f in table('building'):
 PX = .25
 ptree = STRtree([p[0] for p in polys]); rtree = STRtree([r['g'] for r in roads]); btree = STRtree([b[0] for b in blds])
 RC = dict(footway=(150, 146, 140), path=(140, 124, 96), steps=(140, 138, 134), track=(142, 128, 104), cycleway=(136, 118, 112), pedestrian=(158, 152, 146))
-blocked = {}; tiles = []
+blocked = {}; tiles = []; green = {}
+inst = {'lamp': []}
+for f in table('infrastructure'):
+    if f['class'] == 'street_lamp':
+        g = geom(f['geometry']).centroid
+        if S.line.distance(g) < 300 and S.line.distance(g) > 4: inst['lamp'].append((g.x, float(ground([g.x], [g.y])[0][0]), g.y, 1., rng.uniform(0, 6.28)))
+have = cKDTree([(l[0], l[2]) for l in inst['lamp']] or [(0, 0)])
+for r in roads:
+    if r['c'] in ('residential', 'tertiary', 'secondary', 'primary') and r['g'].distance(S.line) < 220:
+        for u in np.arange(12, r['g'].length, 34):
+            p = np.array(r['g'].interpolate(u).coords[0]); q = np.array(r['g'].interpolate(u - 1).coords[0]); t = p - q; t /= np.hypot(*t) + 1e-9
+            p = p + np.array([-t[1], t[0]]) * (W_[r['c']] / 2 + 1.2)
+            if have.query(p)[0] > 28 and kS.query(p)[0] > 7: inst['lamp'].append((p[0], float(ground([p[0]], [p[1]])[0][0]), p[1], 1., math.atan2(-t[0], -t[1]) + math.pi))
 xs = S.P[:, 0]; zs = S.P[:, 1]
 for tx in range(int((xs.min() - REACH) // TILE), int((xs.max() + REACH) // TILE) + 1):
     for tz in range(int((zs.min() - REACH) // TILE), int((zs.max() + REACH) // TILE) + 1):
@@ -300,7 +312,14 @@ for tx in range(int((xs.min() - REACH) // TILE), int((xs.max() + REACH) // TILE)
             q = LineString(S.P[a:b+1] + S.N[a:b+1] * (gap[a:b+1] / 2)[:, None]); line(d_, q, 9.5, (118, 110, 98)) ; line(md, q, 13, 255, 1.)
         a_ = np.asarray(im.resize((1024, 1024), Image.LANCZOS)).astype(float)
         nz = rng.normal(0, 1, (1024, 1024)); nz = gaussian_filter(nz, 1) * 7 + gaussian_filter(nz, 14) * 110
-        Image.fromarray(np.clip(a_ + nz[..., None], 0, 255).astype(np.uint8)).save(f'{TILES}/g_{tx}_{tz}.png')
+        a_ = np.clip(a_ + nz[..., None], 0, 255); glow = np.zeros((1024, 1024)); yy, xx = np.mgrid[0:1024, 0:1024]
+        for l in inst['lamp']:
+            lx, lz = l[0] - math.sin(l[4]) * 1.2, l[2] - math.cos(l[4]) * 1.2; u, v = (lx - tx * TILE) * 2, (lz - tz * TILE) * 2
+            if -20 < u < 1044 and -20 < v < 1044:
+                x0, x1, y0, y1 = max(int(u) - 22, 0), min(int(u) + 23, 1024), max(int(v) - 22, 0), min(int(v) + 23, 1024)
+                r2 = ((xx[y0:y1, x0:x1] - u) ** 2 + (yy[y0:y1, x0:x1] - v) ** 2) / 4; glow[y0:y1, x0:x1] = np.maximum(glow[y0:y1, x0:x1], 235 / (1 + r2 / 14) ** 2 * np.clip(1.4 - r2 / 85, 0, 1))
+        Image.fromarray(np.dstack([a_, np.clip(glow, 0, 255)]).astype(np.uint8), 'RGBA').save(f'{TILES}/g_{tx}_{tz}.png')
+        green[tx, tz] = (a_[::2, ::2, 1] - np.maximum(a_[::2, ::2, 0], a_[::2, ::2, 2])) > 6
         blocked[tx, tz] = np.asarray(mk) > 0; tiles.append((tx, tz))
 print('Kacheln', len(tiles))
 def free(x, z):
@@ -355,10 +374,10 @@ for g, f in blds:
     rcoll = np.array(ROOFS[rng.integers(5)]) if gable or rs_ in ('gabled', 'hipped') else np.array((.42, .41, .40)) * rng.uniform(.8, 1.2)
     rm = M('vcol', c.x, c.y, 256)
     if gable:
-        a, b, c_, d4 = rc; w = np.hypot(*(c_ - b)); rh = min(w * .5 * .85, 5.2); u = (b - a) / np.hypot(*(b - a)); v = (c_ - b) / w; o = .45; y = base + H; yo = y - o * rh / (w / 2)
+        a, b, c_, d4 = rc; w = np.hypot(*(c_ - b)); len_ = np.hypot(*(b - a)); rh = min(w * .5 * .85, 5.2); u = (b - a) / np.hypot(*(b - a)); v = (c_ - b) / w; o = .45; y = base + H; yo = y - o * rh / (w / 2)
         m1, m2 = (a + d4) / 2 - u * o * .6, (b + c_) / 2 + u * o * .6; a1, b1, c1, d1 = a - v*o - u*o*.6, b - v*o + u*o*.6, c_ + v*o + u*o*.6, d4 + v*o - u*o*.6
         n1 = np.array([-v[0] * rh, w / 2, -v[1] * rh]); n2 = np.array([v[0] * rh, w / 2, v[1] * rh]); P3 = lambda p, h_: (p[0], h_, p[1])
-        rm.quad(P3(a1, yo), P3(b1, yo), P3(m2, y + rh), P3(m1, y + rh), n1 / np.linalg.norm(n1), rcoll); rm.quad(P3(c1, yo), P3(d1, yo), P3(m1, y + rh), P3(m2, y + rh), n2 / np.linalg.norm(n2), rcoll)
+        rm.quad(P3(a1, yo), P3(b1, yo), P3(m2, y + rh), P3(m1, y + rh), n1 / np.linalg.norm(n1), (*rcoll, .5), ((0, 0), (len_, 0), (len_, w * .65), (0, w * .65))); rm.quad(P3(c1, yo), P3(d1, yo), P3(m1, y + rh), P3(m2, y + rh), n2 / np.linalg.norm(n2), (*rcoll, .5), ((0, 0), (len_, 0), (len_, w * .65), (0, w * .65)))
         for p, q, sgn in ((a, d4, -1), (b, c_, 1)):
             ms.add([P3(p, y), P3(q, y), P3((p + q) / 2, y + rh)], (u[0] * sgn, 0, u[1] * sgn), (0, -5), (*wc, 0.), [[0, 1, 2]])
     else:
@@ -368,7 +387,7 @@ for g, f in blds:
 print('Gebaeude', nb)
 
 # ---------- Baeume, Laternen, Masten, Schwellen als Instanzen
-inst = {'tree_a': [], 'tree_b': [], 'lamp': [], 'sleeper': [], 'mast': [], 'tunnel_lamp': [], 'hedge': []}
+inst |= {'tree_a': [], 'tree_b': [], 'sleeper': [], 'mast': [], 'tunnel_lamp': [], 'grass': []}
 cand = []
 for f in table('land'):
     g = geom(f['geometry'])
@@ -392,21 +411,18 @@ for x, z, sc in cand:
     seen.add(k); h = float(ground([x], [z])[0][0]); dd, i = kS.query((x, z))
     if dd < 8 and not tun[i]: continue
     inst['tree_b' if rng.random() < .2 else 'tree_a'].append((x, h - .15, z, sc * rng.uniform(.75, 1.25), rng.uniform(0, 6.28)))
-for f in table('infrastructure'):
-    if f['class'] == 'street_lamp':
-        g = geom(f['geometry']).centroid
-        if S.line.distance(g) < 300 and S.line.distance(g) > 4: inst['lamp'].append((g.x, float(ground([g.x], [g.y])[0][0]), g.y, 1., rng.uniform(0, 6.28)))
-have = cKDTree([(l[0], l[2]) for l in inst['lamp']] or [(0, 0)])
-for r in roads:
-    if r['c'] in ('residential', 'tertiary', 'secondary', 'primary') and r['g'].distance(S.line) < 220:
-        for u in np.arange(12, r['g'].length, 34):
-            p = np.array(r['g'].interpolate(u).coords[0]); q = np.array(r['g'].interpolate(u - 1).coords[0]); t = p - q; t /= np.hypot(*t) + 1e-9
-            p = p + np.array([-t[1], t[0]]) * (W_[r['c']] / 2 + 1.2)
-            if have.query(p)[0] > 28 and kS.query(p)[0] > 7: inst['lamp'].append((p[0], float(ground([p[0]], [p[1]])[0][0]), p[1], 1., math.atan2(-t[0], -t[1]) + math.pi))
 for T in (S, N):
     for u in np.arange(.3, T.L, .65):
         x, z = (np.interp(u, T.s, T.P[:, k]) for k in (0, 1)); i = min(int(u / STEP), len(T.P) - 1)
         inst['sleeper'].append((x, float(np.interp(u, T.s, T.h)) - .21, z, 1., math.atan2(-T.T[i, 0], -T.T[i, 1])))
+for i in range(0, n, 1):
+    if tun[i] or bri[i]: continue
+    for sd, E in ((1, ER[i]), (-1, -EL[i])):
+        for _ in range(6):
+            q = E + .9 + rng.exponential(3.2); p = S.P[i] + sd * S.N[i] * q + S.T[i] * rng.uniform(-1.3, 1.3)
+            if q > 16 or not free(*p): continue
+            k = (int(p[0] // TILE), int(p[1] // TILE))
+            if green[k][min(int(p[1] - k[1] * TILE), 511), min(int(p[0] - k[0] * TILE), 511)]: inst['grass'].append((p[0], float(ground([p[0]], [p[1]])[0][0]) - .03, p[1], rng.uniform(.5, 1.25), rng.uniform(0, 6.28)))
 u = 20.; plats = [(p['a'], p['b']) for _, p, _ in ST]
 while u < S.L - 5:
     i = int(u / STEP); yaw = math.atan2(-S.T[i, 0], -S.T[i, 1])

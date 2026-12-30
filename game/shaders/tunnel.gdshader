@@ -1,15 +1,17 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
-// Tunnelroehre: Licht der Tunnelleuchten (alle 15 m) ist eingerechnet
-varying vec3 wp;
-uniform vec4 head : source_color = vec4(0.0);
-float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-float n2(vec2 x) { vec2 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
+#include "noise.gdshaderinc"
+// Tunnelroehre: das Licht der Tunnelleuchten (alle 15 m) ist eingerechnet
 void fragment() {
-	float u = abs(fract(UV.x / 15.0) - 0.5) * 15.0;
-	float l = 0.11 + 0.42 * exp(-(7.5 - u) * (7.5 - u) * 0.10);
-	float seam = smoothstep(0.0, 0.03, abs(fract(UV.x / 7.5) - 0.5) - 0.004);
-	vec3 c = COLOR.rgb * (0.86 + 0.28 * n2(UV * vec2(0.6, 1.4))) * mix(0.6, 1.0, seam);
-	float hl = 0.42 * exp(-length(VERTEX) * 0.045) ;
-	ALBEDO = pow(c, vec3(2.0)) * (l * vec3(1.0, 0.93, 0.8) + hl) * 2.0;
+	float d = length(VERTEX), near = 1.0 - smoothstep(20.0, 70.0, d);
+	float u = 7.5 - abs(fract(UV.x / 15.0) - 0.5) * 15.0;
+	float l = 0.13 + 0.40 * exp(-u * u * 0.09);
+	float aa = fwidth(UV.x) + 0.01;
+	float sx = abs(fract(UV.x / 7.5 + 0.5) - 0.5) * 7.5, sy = abs(fract(UV.y / 2.0 + 0.5) - 0.5) * 2.0;
+	vec3 c = COLOR.rgb * (0.94 + 0.08 * g21(floor(UV / vec2(7.5, 2.0)))) * (0.95 + 0.1 * n21(UV * 4.0) * near);
+	c *= 1.0 - 0.22 * smoothstep(0.55, 0.9, n21(vec2(UV.x * 0.9, UV.y * 0.15)));
+	c *= mix(0.45, 1.0, smoothstep(0.02, 0.04 + aa, sx));
+	c *= mix(1.0, mix(0.8, 1.0, smoothstep(0.005, 0.01 + aa, sy)), near);
+	float hl = 0.40 * exp(-d * 0.045);
+	ALBEDO = pow(c, vec3(2.0)) * (l * vec3(1.0, 0.94, 0.83) + hl) * 2.0;
 }

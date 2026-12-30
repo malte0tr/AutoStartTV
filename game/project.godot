@@ -3,13 +3,13 @@ config_version=5
 [application]
 
 config/name="U6 Stadtbahnsimulator"
-config/version="1.0.0"
+config/version="1.1.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.5", "GL Compatibility")
 config/icon="res://icon.png"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="u6-stadtbahnsimulator"
-boot_splash/bg_color=Color(0.09, 0.1, 0.12, 1)
+boot_splash/bg_color=Color(0.082, 0.07, 0.106, 1)
 boot_splash/show_image=false
 
 [display]
@@ -33,5 +33,6 @@ textures/vram_compression/import_s3tc_bptc=true
 texture={
 "compress/mode": 2,
 "mipmaps/generate": true,
-"detect_3d/compress_to": 0
+"detect_3d/compress_to": 0,
+"process/fix_alpha_border": false
 }

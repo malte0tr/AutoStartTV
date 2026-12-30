@@ -52,8 +52,7 @@ var score := 1000
 var log: Array = []
 var stats := {"stops": 0, "dev": 0.0, "speeding": 0.0, "late": 0.0, "harsh": 0}
 var _over_t := 0.0
-var _said_next := -1
-var _said_stop := -1
+var _said := 0
 var _closed_for := 0.0
 var _harsh_cd := 0.0
 var _rng := RandomNumberGenerator.new()
@@ -163,8 +162,14 @@ func toggle_door(side: String) -> void:
 	event.emit("opening", side)
 	if not served: _serve()
 
+## Tueren auf der Bahnsteigseite auf bzw. offene Tueren zu
+func toggle_platform_door() -> void:
+	if door_cmd.l: toggle_door("l")
+	elif door_cmd.r: toggle_door("r")
+	else: toggle_door(stations[idx].side)
+
 func set_emergency() -> void:
-	if not emergency:
+	if not emergency and not finished:
 		emergency = true
 		event.emit("emergency", null)
 
@@ -250,7 +255,7 @@ func _drive(dt: float) -> void:
 	elif h > 0.0: want = minf(h * A_MAX, POWER * units * h / (m * maxf(v, 1.0))) if v < V_MAX else 0.0
 	else: want = h * B_SERVICE
 	# Ruck: Kommandobeschleunigung folgt begrenzt
-	_cmd = move_toward(_cmd, want, dt * (JERK * (4.0 if emergency else 1.0)))
+	cmd = move_toward(cmd, want, dt * (JERK * (4.0 if emergency else 1.0)))
 	var res := 0.018 + 0.00016 * v * v
 	var g := 9.81 * path.grade(s - length() / 2.0)
 	var hold := v < 0.02 and (h <= 0.0 or not doors_closed())
@@ -262,7 +267,7 @@ func _drive(dt: float) -> void:
 			forced = false
 			event.emit("released", null)
 	else:
-		var acc := _cmd - g - (res if v > 0.0 else 0.0)
+		var acc := cmd - g - (res if v > 0.0 else 0.0)
 		var nv := v + acc * dt
 		if nv <= 0.0:
 			nv = 0.0
@@ -273,7 +278,7 @@ func _drive(dt: float) -> void:
 		s = path.length - 6.0
 		v = 0.0
 
-var _cmd := 0.0
+var cmd := 0.0
 
 func _stations(dt: float) -> void:
 	var st: Dictionary = stations[idx]
@@ -288,7 +293,7 @@ func _stations(dt: float) -> void:
 		if not served:
 			points(-60, "Haltestelle %s ausgelassen" % st.name)
 			event.emit("msg", "Haltestelle %s ausgelassen!" % st.name)
-		elif idx > 0 or true:
+		else:
 			var early: float = st.dep - time
 			if early > 20.0: points(-10, "%d s zu früh abgefahren" % int(early))
 		idx += 1
@@ -299,23 +304,13 @@ func _stations(dt: float) -> void:
 		points(-60, "Endhalt überfahren")
 		finished = true
 		event.emit("finished", null)
-	if idx > 0 and not served:
-		var d: float = st.stop - s
-		var prev: Dictionary = stations[idx - 1]
-		if _said_next < idx and s > prev.b + 70.0:
-			_said_next = idx
-			event.emit("announce", announcement(idx))
-		if _said_stop < idx and d < 130.0 and d > 10.0:
-			_said_stop = idx
-			event.emit("announce", ["stop_" + KEYS[st.name]] + (["terminus"] if idx == stations.size() - 1 and not east else []))
+	# Eine Ansage je Halt, wie bei der SSB waehrend der Annaeherung
+	if idx > _said and not served and s > stations[idx - 1].b + 35.0 and st.stop - s < 340.0:
+		_said = idx
+		event.emit("announce", announcement(idx))
 
-## Ansagefolge fuer den naechsten Halt
-func announcement(i: int) -> Array:
-	var st: Dictionary = stations[i]
-	var r := ["next_" + KEYS[st.name], "exit_" + st.side]
-	if st.name == "Giebel": r.append("xfer_giebel")
-	if st.name == "Feuerbach Bahnhof": r.append("xfer_feuerbach")
-	return r
+func announcement(i: int) -> String:
+	return "ans_end_gerlingen" if i == stations.size() - 1 and not east else "ans_" + KEYS[stations[i].name]
 
 func _rate(dt: float) -> void:
 	var over := v * 3.6 - limit_now()

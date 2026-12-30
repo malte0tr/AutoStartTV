@@ -16,15 +16,17 @@ if [ "${1:-all}" != rpm ]; then
   [ -x "$PY" ] || { python3 -m venv "$C/venv"; "$PY" -m pip -q install -r tools/requirements.txt; }
   if [ -n "${VOICE:-}" ]; then
     mkdir -p "$C/voice"; curl -fL https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-de-kerstin-low.tar.gz | tar xz -C "$C/voice"
-    "$PY" tools/build_audio.py "$C/voice/de-kerstin-low.onnx"
+    "$PY" tools/build_audio.py fx; "$PY" tools/build_audio.py speech "$C/voice/de-kerstin-low.onnx"; "$PY" tools/make_textures.py
   fi
   "$PY" tools/build_world.py
   U6_WORLD=$ROOT/build/world "$GODOT" --headless --path game -s import_world.gd
 fi
 "$GODOT" --headless --path game --import
-"$GODOT" --headless --path game -- --selftest
+"$GODOT" --headless --path game -- --selftest & ST=$!
+XDG_DATA_HOME=$(mktemp -d) "$GODOT" --headless --fixed-fps 60 --path game -s "$ROOT/tools/keytest.gd"      # Tastatureingaben
+wait $ST
 rm -rf build/export; mkdir -p build/export
 "$GODOT" --headless --path game --export-release Linux "$ROOT/build/export/u6-stadtbahnsimulator"
 VERSION=$(sed -n 's/^config\/version="\(.*\)"/\1/p' game/project.godot)
 rpmbuild -bb packaging/u6-stadtbahnsimulator.spec --target x86_64 --define "_topdir $ROOT/build/rpm" --define "u6src $ROOT" --define "u6ver $VERSION"
-cp build/rpm/RPMS/x86_64/*.rpm dist/; ls -la dist
+rm -f dist/u6-stadtbahnsimulator-*.rpm; cp build/rpm/RPMS/x86_64/*.rpm dist/; ls -la dist

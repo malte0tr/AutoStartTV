@@ -10,7 +10,7 @@ static func run(route: Dictionary) -> int:
 			var said := []
 			var bad := []
 			sim.event.connect(func(k: String, d: Variant) -> void:
-				if k == "announce": said.append_array(d)
+				if k == "announce": said.append(d)
 				if k == "points" and d[0] < 0: bad.append("%s @%.0f" % [d[1], sim.s]))
 			var t := 0.0
 			var vmax := 0.0
@@ -20,13 +20,15 @@ static func run(route: Dictionary) -> int:
 				t += 0.05
 				vmax = maxf(vmax, sim.v * 3.6)
 			var miss := []
+			var texts: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/ansagen.json"))
 			for i in range(1, sim.stations.size()):
-				var k: String = Sim.KEYS[sim.stations[i].name]
-				for q in ["next_" + k, "stop_" + k]:
-					if said.count(q) != 1: miss.append(q)
+				if said.count(sim.announcement(i)) != 1: miss.append(sim.announcement(i))
 			for q in said:
 				if not ResourceLoader.exists("res://audio/%s.wav" % q): miss.append("DATEI " + q)
-				if Sound.text(q) == "": miss.append("TEXT " + q)
+				if not texts.has(q): miss.append("TEXT " + q)
+			for i in sim.stations.size():       # "links aussteigen" genau dort, wo der Bahnsteig links liegt
+				if i == sim.stations.size() - 1 and not east: continue
+				if (sim.stations[i].side == "l") != (texts[sim.announcement(i)] as String).contains("links aussteigen"): miss.append("SEITE " + sim.stations[i].name)
 			var ok: bool = sim.finished and miss.is_empty() and bad.is_empty() and sim.stats.stops == 14
 			print("%s %d Einheit(en): %s  Zeit %d:%02d  Halte %d  Abw. %.2f m  vmax %d  Punkte %d  spaet %d s  Fehler %s %s" % ["Ost " if east else "West", units, "OK" if ok else "FEHLER", int(t) / 60, int(t) % 60, sim.stats.stops, sim.stats.dev / 14.0, int(vmax), sim.score, int(sim.stats.late), miss, bad])
 			if not ok:
@@ -54,5 +56,14 @@ static func run(route: Dictionary) -> int:
 		s.step(0.05)
 		if s.forced and s.v == 0.0: break
 	err |= chk.call("Zwangsbremsung am Haltsignal", s.forced and s.v == 0.0 and s.s - g.s < 40.0)
+	# Tastenbelegung
+	Keys.reset()
+	var w: int = Keys.map.power
+	err |= chk.call("Feste Taste abgelehnt", Keys.assign("bell", KEY_F1) != "" and Keys.map.bell == KEY_K)
+	err |= chk.call("Doppelbelegung wird getauscht", Keys.assign("bell", w) == "" and Keys.map.bell == w and Keys.map.power == KEY_K)
+	var bad := ConfigFile.new()
+	bad.set_value("tasten", "power", "kaputt")
+	Keys.load_cfg(bad)
+	err |= chk.call("Beschaedigte Belegung faellt auf Voreinstellung zurueck", Keys.map.power == KEY_W)
 	print("SELBSTTEST ", "BESTANDEN" if err == 0 else "FEHLGESCHLAGEN")
 	return err

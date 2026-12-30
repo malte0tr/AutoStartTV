@@ -27,7 +27,7 @@ var fancy := true
 
 static func mat(n: String) -> StandardMaterial3D:
 	if mats.is_empty():
-		var d := {"yellow": [Color("f5b800"), 0.35, 0.0], "black": [Color("17181a"), 0.3, 0.0], "roof": [Color("8d9092"), 0.8, 0.0], "skirt": [Color("3a3d40"), 0.8, 0.0], "white": [Color("d9d9d4"), 0.7, 0.0],
+		var d := {"yellow": [Color("f3b200"), 0.24, 0.0], "yellow2": [Color("c99200"), 0.4, 0.0], "line": [Color("7d3c98"), 0.4, 0.0], "tail": [Color("4a0c0a"), 0.2, 0.0], "black": [Color("17181a"), 0.3, 0.0], "roof": [Color("8d9092"), 0.8, 0.0], "skirt": [Color("3a3d40"), 0.8, 0.0], "white": [Color("d9d9d4"), 0.7, 0.0],
 			"floor": [Color("55585c"), 0.9, 0.0], "seat": [Color("2f5e9e"), 0.95, 0.0], "seat2": [Color("b8bcc0"), 0.6, 0.0], "pole": [Color("f0b400"), 0.4, 0.0], "desk": [Color("2b2f33"), 0.75, 0.0], "desk2": [Color("4a5056"), 0.7, 0.0],
 			"steel": [Color("6b7075"), 0.4, 0.7], "rubber": [Color("101112"), 0.9, 0.0], "red": [Color("b5160f"), 0.5, 0.0], "green": [Color("1f8a3a"), 0.5, 0.0]}
 		for k in d:
@@ -37,10 +37,10 @@ static func mat(n: String) -> StandardMaterial3D:
 			m.metallic = d[k][2]
 			mats[k] = m
 		var g := StandardMaterial3D.new()
-		g.albedo_color = Color(0.10, 0.13, 0.14, 0.42)
+		g.albedo_color = Color(0.07, 0.09, 0.10, 0.50)
 		g.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		g.roughness = 0.05
-		g.metallic = 0.3
+		g.roughness = 0.03
+		g.metallic = 0.55
 		g.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mats["glass"] = g
 		var ws := g.duplicate()
@@ -61,7 +61,7 @@ func _init(p_number := "3007", p_fancy := true) -> void:
 
 func _ready() -> void:
 	headmat = mat("lamp").duplicate()
-	tailmat = mat("red").duplicate()
+	tailmat = mat("tail").duplicate()
 	tailmat.emission_enabled = true
 	tailmat.emission = Color(1, 0.05, 0.02)
 	_body()
@@ -101,6 +101,13 @@ func _body() -> void:
 			q.call(k, dz - DW, dz + DW, 0.62, FL - 0.02)
 			for e in [-1.0, 1.0]:
 				b.quad(k, Vector3(x, FL, dz + e * DW), Vector3(x - 0.09 * sx, FL, dz + e * DW), Vector3(x - 0.09 * sx, 3.02, dz + e * DW), Vector3(x, 3.02, dz + e * DW), Vector3(x, 2, dz + e * 3))
+		for w in wall:      # Fugen und Zierleiste
+			b.box(mat("yellow2"), Vector3(minf(x, x + 0.004 * sx), 0.62, w[0] - 0.006), Vector3(maxf(x, x + 0.004 * sx), 1.72, w[0] + 0.006))
+			b.box(mat("black"), Vector3(minf(x, x + 0.012 * sx), 0.93, w[0]), Vector3(maxf(x, x + 0.012 * sx), 0.98, w[1]))
+		for dz in DOORS:
+			b.box(mat("steel"), Vector3(minf(x - 0.1 * sx, x + 0.03 * sx), FL - 0.05, dz - DW), Vector3(maxf(x - 0.1 * sx, x + 0.03 * sx), FL - 0.015, dz + DW))
+			b.box(mat("line"), Vector3(minf(x, x + 0.018 * sx), 1.18, dz + DW + 0.1), Vector3(maxf(x, x + 0.018 * sx), 1.3, dz + DW + 0.2))      # Tueroeffner
+		b.bar(mat("skirt"), Vector3(x * 0.96, H + 0.01, -HALF + 1.5), Vector3(x * 0.96, H + 0.01, HALF - 0.2), 0.02)
 		# Schuerze, Dachkante
 		b.quad(mat("skirt"), Vector3(x * 0.985, 0.30, -HALF + 1.3), Vector3(x * 0.985, 0.30, -7.6), Vector3(x, 0.62, -7.6), Vector3(x, 0.62, -HALF + 1.3), ctr)
 		b.quad(mat("skirt"), Vector3(x * 0.985, 0.30, -4.1), Vector3(x * 0.985, 0.30, 4.1), Vector3(x, 0.62, 4.1), Vector3(x, 0.62, -4.1), ctr)
@@ -121,6 +128,8 @@ func _body() -> void:
 	# Dachgeraete + Stromabnehmer
 	b.box(mat("roof"), Vector3(-0.75, H + 0.14, 3.0), Vector3(0.75, H + 0.42, 6.2))
 	b.box(mat("roof"), Vector3(-0.7, H + 0.14, -1.0), Vector3(0.7, H + 0.36, 1.4))
+	for z in 9: b.box(mat("skirt"), Vector3(-0.76, H + 0.2, 3.15 + z * 0.34), Vector3(0.76, H + 0.36, 3.30 + z * 0.34))
+	for z in [-7.0, 7.4]: b.box(mat("roof"), Vector3(-0.45, H + 0.14, z - 0.35), Vector3(0.45, H + 0.3, z + 0.35))
 	var pz := -4.6; var py := H + 0.16
 	for sx in [-0.45, 0.45]:
 		b.bar(mat("steel"), Vector3(sx, py, pz - 0.7), Vector3(sx, py, pz + 0.7), 0.03)
@@ -195,6 +204,9 @@ func _front() -> void:
 	for sx in [-1.0, 1.0]:
 		b.bar(mat("black"), Vector3(sx * 1.2, 2.75, -HALF + 0.85), Vector3(sx * 1.42, 2.72, -HALF + 0.62), 0.015)
 		b.box(mat("black"), Vector3(sx * 1.42 - 0.03, 2.3, -HALF + 0.48), Vector3(sx * 1.42 + 0.03, 2.72, -HALF + 0.68))
+	b.box(mat("black"), Vector3(-0.98, 0.92, -HALF - 0.012), Vector3(0.98, 1.2, -HALF + 0.05))
+	b.box(mat("black"), Vector3(-1.02, 0.60, -HALF + 0.02), Vector3(1.02, 0.66, -HALF + 0.2))
+	b.box(mat("skirt"), Vector3(-0.9, 0.16, -HALF + 0.35), Vector3(0.9, 0.34, -HALF + 0.42))      # Bahnraeumer
 	add_child(b.node())
 	var hl := MB.new()
 	for sx in [-1.0, 1.0]:
@@ -313,6 +325,16 @@ func _interior() -> void:
 	for i in 9:
 		var m: Material = [mat("red"), mat("green"), mat("pole"), mat("seat2")][i % 4]
 		b.cyl(m, Vector3(0.35 + (i % 3) * 0.09, 1.62, zd + 0.30 + (i / 3) * 0.09), Vector3(0.35 + (i % 3) * 0.09, 1.675 - (i / 3) * 0.018, zd + 0.30 + (i / 3) * 0.09), 0.018, 10)
+	for sx in [-1.0, 1.0]:
+		b.box(mat("desk"), Vector3(minf(sx * 0.98, sx * 1.24), FL, zd + 0.6), Vector3(maxf(sx * 0.98, sx * 1.24), 1.58, zd + 1.25))
+		b.box(mat("desk2"), Vector3(minf(sx * 1.0, sx * 1.22), 1.58, zd + 0.62), Vector3(maxf(sx * 1.0, sx * 1.22), 1.6, zd + 1.22))
+		for i in 4: b.box(mat("seat2" if i % 2 else "line"), Vector3(sx * 1.11 - 0.05, 1.6, zd + 0.70 + i * 0.12), Vector3(sx * 1.11 + 0.05, 1.615, zd + 0.77 + i * 0.12))
+	b.box(mat("rubber"), Vector3(0.80, 1.66, zd + 0.22), Vector3(0.88, 1.71, zd + 0.46))      # Funkhoerer
+	b.box(mat("rubber"), Vector3(0.79, 1.70, zd + 0.20), Vector3(0.89, 1.75, zd + 0.27))
+	b.box(mat("rubber"), Vector3(0.79, 1.68, zd + 0.42), Vector3(0.89, 1.73, zd + 0.49))
+	b.box(mat("rubber"), Vector3(0.06, 1.725, zd + 0.065), Vector3(0.42, 1.735, zd + 0.13))
+	b.box(mat("line"), Vector3(-0.57, 1.945, zd - 0.02), Vector3(0.57, 1.962, zd + 0.035))
+	b.quad(mat("seat2"), Vector3(-0.44, 1.685, zd + 0.24), Vector3(-0.14, 1.685, zd + 0.24), Vector3(-0.14, 1.652, zd + 0.45), Vector3(-0.44, 1.652, zd + 0.45), Vector3(0, 0, 0))      # Fahrplanblatt
 	b.box(mat("seat"), Vector3(-0.27, 1.45, zc + -0.75), Vector3(0.27, 1.53, zc - 0.28))
 	b.box(mat("seat"), Vector3(-0.25, 1.5, zc - 0.3), Vector3(0.25, 2.15, zc - 0.2))
 	add_child(b.node())

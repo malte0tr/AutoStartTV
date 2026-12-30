@@ -6,7 +6,7 @@ var detail := 1.0             # Sichtweitenfaktor (Grafik: niedrig = 0,6)
 var sim: Sim
 var env: Environment
 var sun: DirectionalLight3D
-var sky: ProceduralSkyMaterial
+var wet := 0.0
 var night := 0.0
 var fog_on := false
 var rain: CPUParticles3D
@@ -44,21 +44,19 @@ func _environment(tod: String, weather: String) -> void:
 	night = c[6]
 	var gray := 0.0 if weather == "klar" else 0.75
 	env = Environment.new()
-	sky = ProceduralSkyMaterial.new()
+	wet = 1.0 if weather == "regen" else 0.0
 	var g := (c[1] as Color).lerp(Color.from_hsv(0.58, 0.06, (c[1] as Color).v * 0.85), gray)
-	sky.sky_top_color = (c[0] as Color).lerp(g, gray)
-	sky.sky_horizon_color = g
-	sky.ground_horizon_color = g
-	sky.ground_bottom_color = g.darkened(0.4)
-	sky.sun_angle_max = 6.0 if gray == 0.0 else 0.0
-	sky.sky_energy_multiplier = 1.0
+	var lit := Color(1, 0.98, 0.95) if tod == "tag" else Color(1, 0.72, 0.55) if tod == "abend" else Color(0.10, 0.11, 0.16)
+	var top_c := (c[0] as Color).lerp(g.darkened(0.12), gray)
 	var s := Sky.new()
-	s.sky_material = sky
+	s.sky_material = _shader("sky", {"top": top_c, "horizon": g, "cloud_lit": lit.lerp(g, gray), "cloud_dark": (c[0] as Color).lerp(g, 0.6).darkened(0.12 + gray * 0.2), "cover": 0.38 + gray * 0.75, "stars": 1.0 if tod == "nacht" else 0.0})
+	s.radiance_size = Sky.RADIANCE_SIZE_128
 	env.background_mode = Environment.BG_SKY
 	env.sky = s
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = g.lerp(Color(0.75, 0.82, 0.95) * maxf(g.v, 0.3), 0.6)
 	day_ambient = c[3] * (1.25 if gray > 0.0 and tod != "nacht" else 1.0)
+	if tod == "nacht": day_ambient *= 3.0
 	env.ambient_light_energy = day_ambient
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 3.2
@@ -126,7 +124,7 @@ func _shader(n: String, p := {}) -> ShaderMaterial:
 
 func _static() -> void:
 	bmat = _shader("building", {"night": night})
-	var ms := {"building": bmat, "tunnel": _shader("tunnel"), "vcol": _shader("surface"), "platform": _shader("surface", {"grain": 0.03, "scale": 8.0, "rough": 0.85}),
+	var ms := {"building": bmat, "tunnel": _shader("tunnel"), "vcol": _shader("roof"), "concrete": _shader("concrete"), "platform": _shader("surface", {"grain": 0.04, "scale": 9.0, "rough": 0.85, "wet": wet}),
 		"ballast": _shader("surface", {"grain": 0.32, "scale": 14.0}), "rail": _shader("surface", {"grain": 0.0, "rough": 0.35, "metal": 0.5}), "metal": _shader("surface", {"grain": 0.0, "rough": 0.6}), "wire": _shader("surface", {"grain": 0.0})}
 	var root: Node3D = load("res://world/static.scn").instantiate()
 	add_child(root)
@@ -134,7 +132,7 @@ func _static() -> void:
 		var n: String = c.get_meta("mat")
 		if n.begins_with("ground_"):
 			if not ms.has(n):
-				ms[n] = _shader("ground", {"map": load("res://ground/g_%s.png" % n.trim_prefix("ground_"))})
+				ms[n] = _shader("ground", {"map": load("res://ground/g_%s.png" % n.trim_prefix("ground_")), "night": night, "wet": wet})
 			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 		c.material_override = ms[n]
 		c.visibility_range_end = {"rail": 700.0, "wire": 260.0, "metal": 350.0, "platform": 900.0}.get(n, 2600.0)
@@ -176,37 +174,80 @@ func _chunks(mesh: Mesh, xf: Array, end: float, shadow := false, begin := 0.0) -
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
 
+## Baum: Stamm mit Aesten, Krone aus Blattwerk-Karten (nah) bzw. einfacher Koerper (fern)
 func _tree(conifer: bool, far := false) -> ArrayMesh:
 	var b := MB.new()
-	b.cyl(_std(Color("4a3b2c"), 0.95), Vector3(0, -0.3, 0), Vector3(0, 3.2, 0), 0.17, 6, false)
-	var r := ArrayMesh.new()
-	r = b.mesh()
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bark := _std(Color("4a3d31"), 0.95)
+	b.cyl(bark, Vector3(0, -0.4, 0), Vector3(0, 8.0 if conifer else 3.4, 0), 0.15, 5 if far else 7, false)
 	var rg := RandomNumberGenerator.new()
 	rg.seed = 5
-	var blobs := [[Vector3(0, 5.2, 0), 2.3], [Vector3(1.2, 4.2, 0.6), 1.6], [Vector3(-1.2, 4.4, -0.5), 1.7], [Vector3(0.2, 4.0, -1.3), 1.5], [Vector3(-0.2, 6.6, 0.4), 1.5]]
-	if conifer: blobs = [[Vector3(0, 2.6, 0), 2.0], [Vector3(0, 4.6, 0), 1.6], [Vector3(0, 6.6, 0), 1.15], [Vector3(0, 8.4, 0), 0.7]]
-	if far: blobs = [[Vector3(0, 4.4, 0), 2.1]] if conifer else [[Vector3(0, 4.9, 0), 2.7]]
-	for bl in blobs:
+	if not far and not conifer:
+		for i in 6:
+			var a := TAU * i / 6.0 + rg.randf()
+			b.bar(bark, Vector3(0, 2.4 + i * 0.15, 0), Vector3(cos(a) * 1.5, 4.4 + rg.randf(), sin(a) * 1.5), 0.045)
+	var r := b.mesh()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ctr := Vector3(0, 5.3, 0)
+	if far:
 		var s := SphereMesh.new()
-		s.radius = bl[1]
-		s.height = bl[1] * (2.6 if conifer else 1.8)
-		s.radial_segments = 6 if far else 9
-		s.rings = 3 if far else 5
-		var a := s.get_mesh_arrays()
-		for i in a[Mesh.ARRAY_INDEX]:
-			var v: Vector3 = a[Mesh.ARRAY_VERTEX][i]
-			var j := 1.0 + 0.22 * sin(v.x * 5.1 + v.y * 3.7 + bl[0].x * 9.0) * cos(v.z * 4.3 + v.y * 2.1)
-			st.set_normal((v.normalized() + Vector3(0, 0.35, 0)).normalized())
-			var sh := clampf(0.62 + 0.38 * (v.y / bl[1]), 0.35, 1.0)
-			st.set_color(Color(sh, sh, sh))
-			st.add_vertex(v * j + bl[0])
+		s.radius = 1.0
+		s.height = 2.0
+		s.radial_segments = 7
+		s.rings = 4
+		var arr := s.get_mesh_arrays()
+		for i in arr[Mesh.ARRAY_INDEX]:
+			var v: Vector3 = arr[Mesh.ARRAY_VERTEX][i]
+			var p := v * Vector3(2.45, 2.35, 2.45) * (1.0 + 0.12 * sin(v.x * 7.0 + v.y * 5.0)) + ctr
+			if conifer: p = Vector3(v.x * 1.7 * (0.5 - v.y * 0.5) * 1.35, 5.2 + v.y * 4.2, v.z * 1.7 * (0.5 - v.y * 0.5) * 1.35)
+			st.set_normal((v + Vector3(0, 0.3, 0)).normalized())
+			st.set_uv(Vector2(0.5 + v.x * 0.2, 0.5 + v.y * 0.2))
+			var q := clampf(0.68 + 0.3 * v.y, 0.4, 1.0)
+			st.set_color(Color(q, q, q))
+			st.add_vertex(p)
+	else:
+		for i in 46 if not conifer else 40:
+			var c: Vector3; var size: float; var n: Vector3; var up := Vector3.UP
+			if conifer:
+				var h := 1.1 + 7.6 * i / 40.0
+				var a := i * 2.4
+				var rad := 1.75 * (1.0 - (h - 1.1) / 8.2)
+				n = Vector3(cos(a), 0.45, sin(a)).normalized()
+				c = Vector3(cos(a) * rad * 0.55, h, sin(a) * rad * 0.55)
+				size = 0.75 + rad * 0.62
+			else:       # gleichmaessig ueber ein Ellipsoid verteilt
+				var y := 1.0 - 2.0 * (i + 0.5) / 46.0
+				var a := i * 2.39996
+				var q := sqrt(1.0 - y * y)
+				n = Vector3(cos(a) * q, y, sin(a) * q)
+				c = ctr + n * Vector3(1.75, 1.65, 1.75) * rg.randf_range(0.62, 1.05)
+				size = rg.randf_range(1.15, 1.55)
+			var f := (n + Vector3(rg.randf_range(-0.5, 0.5), rg.randf_range(-0.4, 0.4), rg.randf_range(-0.5, 0.5))).normalized()
+			var u := up.cross(f)
+			u = (u if u.length() > 0.1 else Vector3.RIGHT).normalized()
+			var w := f.cross(u)
+			var sh := clampf(0.74 + 0.3 * n.y, 0.45, 1.05)
+			for k in [[-1, -1], [1, 1], [1, -1], [-1, -1], [-1, 1], [1, 1]]:
+				st.set_normal((n + Vector3(0, 0.25, 0)).normalized())
+				st.set_uv(Vector2(k[0] * 0.5 + 0.5, 0.5 - k[1] * 0.5))
+				st.set_color(Color(sh, sh, sh))
+				st.add_vertex(c + (u * k[0] + w * k[1]) * size)
 	st.commit(r)
-	var m := _std(Color("35502a") if conifer else Color("5a7a34"), 1.0)
-	m.vertex_color_use_as_albedo = true
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	r.surface_set_material(1, m)
+	r.surface_set_material(1, _shader("leaf", {"tex": load("res://tex/%s.png" % ("needles" if conifer else "leaves")), "far": 1.0 if far else 0.0, "sway": 0.0 if far else 0.035}))
+	return r
+
+func _grass() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 3:
+		var u := Vector3(cos(i * PI / 3), 0, sin(i * PI / 3)) * 0.38
+		for k in [[-1, 0], [1, 1], [1, 0], [-1, 0], [-1, 1], [1, 1]]:
+			st.set_normal(Vector3.UP)
+			st.set_color(Color(1, 1, 1) if k[1] == 1 else Color(0.6, 0.6, 0.6))
+			st.set_uv(Vector2(k[0] * 0.5 + 0.5, 1.0 - k[1]))
+			st.add_vertex(u * k[0] + Vector3(0, 0.55 * k[1], 0))
+	var r := st.commit()
+	r.surface_set_material(0, _shader("leaf", {"tex": load("res://tex/grass.png"), "sway": 0.12}))
 	return r
 
 func _instances() -> void:
@@ -221,6 +262,7 @@ func _instances() -> void:
 		var l: Array = rd.call(k[0])
 		_chunks(_tree(k[1]), l, 240.0, true)
 		_chunks(_tree(k[1], true), l, 950.0, false, 240.0)
+	if detail >= 1.0: _chunks(_grass(), rd.call("grass"), 95.0)
 	var sl := BoxMesh.new()
 	sl.size = Vector3(2.4, 0.12, 0.25)
 	sl.material = _std(Color(0.5, 0.49, 0.46), 0.95)
@@ -332,7 +374,12 @@ func _signs() -> void:
 				var m := MB.new()
 				for z in [-1.2, 1.2]: m.bar(post, Vector3(0, 0, z), Vector3(0, 2.65, z), 0.03)
 				m.box(blue, Vector3(-0.03, 2.05, -1.55), Vector3(0.03, 2.6, 1.55))
+				m.box(_std(UI.LINE, 0.5, 0.3), Vector3(-0.032, 1.99, -1.55), Vector3(0.032, 2.05, 1.55))
 				n.add_child(m.node())
+				m = MB.new()
+				m.box(_std(UI.LINE, 0.5, 0.3 + night * 0.6), Vector3(-0.035, 2.66, -1.55), Vector3(0.035, 2.98, -0.75))
+				n.add_child(m.node())
+				for f in [-1.0, 1.0]: _label(Transform3D(Basis(Vector3.UP, f * PI / 2), Vector3(f * 0.04, 2.82, -1.15)), "U6", 96, 0.0026, Color.WHITE, n)
 				for f in [-1.0, 1.0]: _label(Transform3D(Basis(Vector3.UP, f * PI / 2), Vector3(f * 0.035, 2.325, 0)), st.name, 96 if st.name.length() < 16 else 72, 0.0028, Color.WHITE, n)
 			var frame := _std(Color("4d555a"), 0.6)
 			var glass := DT8Car.mat("glass")
@@ -367,6 +414,16 @@ func _signs() -> void:
 						o.distance_fade_enabled = true
 						o.distance_fade_begin = 110.0
 						n.add_child(o)
+			if night > 0.2 and st.roof:       # Bahnsteiglicht im Freien
+				for k in 4:
+					var o := OmniLight3D.new()
+					o.omni_range = 15.0
+					o.light_energy = 1.3 * night
+					o.light_color = Color(1, 0.93, 0.8)
+					o.distance_fade_enabled = true
+					o.distance_fade_begin = 130.0
+					o.transform = p.xf(lerpf(st.a + 6, st.b - 6, k / 3.0), sg * 2.8, 4.8)
+					add_child(o)
 			if p == sim.path:       # Haltetafel
 				var n := Node3D.new()
 				n.transform = p.xf(st.stop + 0.6, sg * 1.95, 0.96)
@@ -384,30 +441,40 @@ func _people() -> void:
 	_pmesh = ArrayMesh.new()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var add := func(m: PrimitiveMesh, p: Vector3, c: Color) -> void:
+	var add := func(m: PrimitiveMesh, x: Transform3D, part: int) -> void:
 		var a := m.get_mesh_arrays()
 		for i in a[Mesh.ARRAY_INDEX]:
-			st.set_normal(a[Mesh.ARRAY_NORMAL][i])
-			st.set_color(c)
-			st.add_vertex(a[Mesh.ARRAY_VERTEX][i] + p)
-	var body := CapsuleMesh.new()
-	body.radius = 0.21; body.height = 0.78; body.radial_segments = 8; body.rings = 2
-	add.call(body, Vector3(0, 1.1, 0), Color(1, 1, 1))
-	for x in [-0.1, 0.1]:
-		var leg := CylinderMesh.new()
-		leg.top_radius = 0.09; leg.bottom_radius = 0.07; leg.height = 0.82; leg.radial_segments = 6; leg.rings = 1
-		add.call(leg, Vector3(x, 0.41, 0), Color(0.22, 0.22, 0.28))
-	for x in [-0.25, 0.25]:
-		var arm := CapsuleMesh.new()
-		arm.radius = 0.055; arm.height = 0.62; arm.radial_segments = 6; arm.rings = 1
-		add.call(arm, Vector3(x, 1.12, 0), Color(0.85, 0.85, 0.85))
-	var hd := SphereMesh.new()
-	hd.radius = 0.12; hd.height = 0.27; hd.radial_segments = 9; hd.rings = 5
-	add.call(hd, Vector3(0, 1.63, 0), Color(2.0, 1.55, 1.3))
+			st.set_normal((x.basis.inverse().transposed() * (a[Mesh.ARRAY_NORMAL][i] as Vector3)).normalized())
+			st.set_uv(Vector2(part, 0))
+			st.set_color(Color.WHITE)
+			st.add_vertex(x * (a[Mesh.ARRAY_VERTEX][i] as Vector3))
+	var ball := SphereMesh.new()
+	ball.radius = 1.0; ball.height = 2.0; ball.radial_segments = 9; ball.rings = 5
+	var tube := func(p: Vector3, q: Vector3, r0: float, r1: float, part: int, flat_ := 1.0) -> void:
+		var c := CylinderMesh.new()
+		c.bottom_radius = r0; c.top_radius = r1; c.height = p.distance_to(q); c.radial_segments = 7; c.rings = 1
+		var y := (q - p).normalized()
+		var xx := y.cross(Vector3.BACK).normalized()
+		add.call(c, Transform3D(Basis(xx, y, xx.cross(y) * flat_), (p + q) / 2.0), part)
+	tube.call(Vector3(0, 0.80, 0), Vector3(0, 1.12, 0), 0.185, 0.165, 0, 0.68)        # Rumpf
+	tube.call(Vector3(0, 1.12, 0), Vector3(0, 1.38, 0), 0.165, 0.205, 0, 0.62)
+	add.call(ball, Transform3D(Basis.from_scale(Vector3(0.205, 0.075, 0.127)), Vector3(0, 1.38, 0)), 0)
+	tube.call(Vector3(0, 1.40, 0), Vector3(0, 1.52, 0), 0.055, 0.05, 2)
+	add.call(ball, Transform3D(Basis.from_scale(Vector3(0.085, 0.12, 0.10)), Vector3(0, 1.61, -0.01)), 2)
+	add.call(ball, Transform3D(Basis.from_scale(Vector3(0.095, 0.108, 0.105)), Vector3(0, 1.65, 0.018)), 3)
+	for x: float in [-1.0, 1.0]:
+		var st_ := 0.05 * x
+		tube.call(Vector3(x * 0.10, 0.06, st_), Vector3(x * 0.095, 0.46, st_ * 0.6), 0.052, 0.066, 1)
+		tube.call(Vector3(x * 0.095, 0.46, st_ * 0.6), Vector3(x * 0.09, 0.84, 0), 0.066, 0.092, 1)
+		add.call(ball, Transform3D(Basis.from_scale(Vector3(0.05, 0.05, 0.13)), Vector3(x * 0.105, 0.05, st_ - 0.05)), 4)
+		tube.call(Vector3(x * 0.215, 1.38, 0), Vector3(x * 0.255, 1.10, 0.03), 0.058, 0.046, 0)
+		tube.call(Vector3(x * 0.255, 1.10, 0.03), Vector3(x * 0.235, 0.86, -0.07), 0.046, 0.036, 0)
+		add.call(ball, Transform3D(Basis.from_scale(Vector3(0.036, 0.055, 0.04)), Vector3(x * 0.232, 0.82, -0.08)), 2)
+	var bag := BoxMesh.new()
+	bag.size = Vector3(0.27, 0.36, 0.14)
+	add.call(bag, Transform3D(Basis(), Vector3(0, 1.2, 0.18)), 5)
 	st.commit(_pmesh)
-	var m := _std(Color.WHITE, 0.9)
-	m.vertex_color_use_as_albedo = true
-	_pmesh.surface_set_material(0, m)
+	_pmesh.surface_set_material(0, _shader("person"))
 	var rg := RandomNumberGenerator.new()
 	rg.seed = 66
 	for i in sim.stations.size():
@@ -431,7 +498,7 @@ func _crowd(i: int, s: Dictionary, p: TrackPath, n: int, rg: RandomNumberGenerat
 	var l := []
 	for k in n + 14:
 		var e := {"u": rg.randf_range(s.a + 6, s.b - 6), "q": sg * rg.randf_range(1.42 + 1.1, 1.42 + maxf(s.far - 0.5, 1.3)), "yaw": rg.randf_range(-1.2, 1.2) + sg * PI / 2, "h": rg.randf_range(0.88, 1.08), "on": k < n, "state": 0, "d": rg.randf_range(0.0, 5.0)}
-		mm.set_instance_color(k, Color.from_hsv(rg.randf(), rg.randf_range(0.1, 0.6), rg.randf_range(0.2, 0.75)))
+		mm.set_instance_color(k, Color.from_hsv(rg.randf(), rg.randf_range(0.05, 0.55) if k % 3 else 0.7, rg.randf_range(0.15, 0.7)))
 		l.append(e)
 		_place(mm, k, e, p, o)
 	if i >= 0: people[i] = {"mm": mm, "l": l, "o": o, "sg": sg, "n": n}
