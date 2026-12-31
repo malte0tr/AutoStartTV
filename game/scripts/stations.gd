@@ -14,6 +14,10 @@ var built := {}       # eigens nachgebaute Haltestellen: Name -> Bau
 var _east: TrackPath
 const SHELTER := {"Feuerbach Pfostenwäldle": [[5876.5, 5914.5], [6006.5, 6044.0]]}
 
+func close() -> void:
+	built.clear()
+	wgp = null
+
 func zones(name: String) -> Array: return built[name].zones() if built.has(name) and built[name].has_method("zones") else []
 
 ## Weltpunkt -> (Gleis-km, quer), gesucht um km u0

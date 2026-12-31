@@ -286,11 +286,11 @@ func _enter_view(i: int) -> void:
 		if walk: walk.say(k))
 
 func view_station(i: int) -> void:
+	world.refill(i)       # vor der Platzwahl, damit niemand direkt vor der Kamera steht
 	walk.set_station(i, route)
 	for x in traffic.trains:
 		for c in x.cars: c.queue_free()
 	_traffic(i)
-	world.refill(i)
 
 ## Ein Schritt im Rundgang: Zuege, Ein- und Aussteigen, Signale, Geraeusche
 func _walk_step(dt: float) -> void:

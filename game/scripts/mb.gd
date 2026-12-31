@@ -4,10 +4,10 @@ class_name MB extends RefCounted
 
 static var merge := false
 static var _plain: ShaderMaterial
-static var _is_plain := {}         # Material -> bool, einmal geprueft
 
 var surf := {}
 var _merge := false
+var _is_plain := {}                # Material -> bool; je Netzbauer, damit kein Werkstoff haengen bleibt
 
 func _init(p_merge := true) -> void: _merge = merge and p_merge
 
@@ -18,7 +18,7 @@ static func plain() -> ShaderMaterial:
 	return _plain
 
 ## Undurchsichtig, ohne Textur und zur Laufzeit unveraendert
-static func _simple(mat: Material) -> bool:
+func _simple(mat: Material) -> bool:
 	if not _is_plain.has(mat):
 		var m := mat as StandardMaterial3D
 		_is_plain[mat] = m != null and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and m.albedo_texture == null and m.cull_mode == BaseMaterial3D.CULL_BACK \

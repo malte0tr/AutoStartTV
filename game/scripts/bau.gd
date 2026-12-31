@@ -34,7 +34,18 @@ func _init(halts: Stations, path: TrackPath, at: float, g: float) -> void:
 	stone = tiles(Color("b5a88f"), 0.5, 1.0, 0.10)
 
 ## Platten mit Fugen (sx, sy = Kachelmass in m)
+static var _tiles := {}       # gleiche Muster nur einmal malen
+
 func tiles(c: Color, sx: float, sy: float, vary: float) -> StandardMaterial3D:
+	var key := [c, vary]
+	if not _tiles.has(key): _tiles[key] = _pattern(c, vary)
+	var m := w._std(Color.WHITE, 0.85)
+	m.albedo_texture = _tiles[key]
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(0.25 / sx, 0.25 / sy, 0.25 / sx)
+	return m
+
+static func _pattern(c: Color, vary: float) -> ImageTexture:
 	var im := Image.create(128, 128, false, Image.FORMAT_RGB8)
 	var r := RandomNumberGenerator.new()
 	r.seed = 12
@@ -47,11 +58,7 @@ func tiles(c: Color, sx: float, sy: float, vary: float) -> StandardMaterial3D:
 			if y % 32 == 0 or (x + off) % 32 == 0: v *= 0.72
 			im.set_pixel(x, y, Color(c.r * v, c.g * v, c.b * v))
 	im.generate_mipmaps()
-	var m := w._std(Color.WHITE, 0.85)
-	m.albedo_texture = ImageTexture.create_from_image(im)
-	m.uv1_triplanar = true
-	m.uv1_scale = Vector3(0.25 / sx, 0.25 / sy, 0.25 / sx)
-	return m
+	return ImageTexture.create_from_image(im)
 
 ## Seite s (+1 = Richtung Feuerbach rechts), x = Abstand von der eigenen Gleismitte
 func X(s: float, x: float) -> float: return x if s > 0.0 else gap - x

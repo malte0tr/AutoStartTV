@@ -31,6 +31,10 @@ const SKY := {"tag": [Color("3f77b8"), Color("b9cbd8"), 1.05, 0.5, Vector3(-46, 
 	"abend": [Color("3a4a78"), Color("e8a56c"), 0.85, 0.42, Vector3(-9, 62, 0), Color(1, 0.68, 0.42), 0.45],
 	"nacht": [Color("05070f"), Color("1c2336"), 0.07, 0.34, Vector3(-50, -60, 0), Color(0.6, 0.7, 1), 1.0]}
 
+func _notification(what: int) -> void:
+	# Haltestellen und ihre Bauteile verweisen aufeinander: beim Beenden trennen, sonst bleibt beides im Speicher
+	if what == NOTIFICATION_PREDELETE and halts: halts.close()
+
 func build(p_route: Dictionary, p_sim: Sim, tod: String, weather: String) -> void:
 	for t in steps(p_route, p_sim, tod, weather): t.call()
 
