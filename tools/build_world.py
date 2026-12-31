@@ -27,11 +27,11 @@ ST = [ # Name, Gleis Sued (-> Feuerbach), Gleis Nord (-> Gerlingen); km = Projek
  ('Bergheimer Hof',         P_(2795, 2875),  P_(2787, 2867)),
  ('Wolfbusch',              P_(3294, 3374),  P_(3283, 3363)),
  ('Rastatter Straße',       P_(3648, 3732),  P_(3637, 3721)),
- ('Weilimdorf Löwen-Markt',            P_(4190, 4270),  P_(4183, 4263)),
+ ('Weilimdorf Löwen-Markt',            P_(4203, 4283),  P_(4196, 4276)),
  ('Landauer Straße',        P_(5008, 5088),  P_(5002, 5082)),
  ('Feuerbach Pfostenwäldle',P_(5857, 5937),  P_(5979, 6059)),
  ('Sportpark Feuerbach',    P_(6482, 6562),  P_(6478, 6558)),
- ('Föhrich',                P_(7071, 7151),  P_(7067, 7147)),
+ ('Föhrich',                P_(7114, 7194),  P_(7110, 7190)),
  ('Wilhelm-Geiger-Platz',   P_(7809, 7893),  P_(7801, 7885)),
  ('Feuerbach Bahnhof',      P_(8556, 8636),  P_(8552, 8632))]
 PW = 3.6; PO = 1.42; PH = 0.96     # Bahnsteigbreite, Abstand Gleismitte, Hoehe ueber SO
@@ -49,11 +49,29 @@ for nm, ps, pn in ST:
     if ps['side'] == 'r': ER[m] = PO + PW + .1
     m = mask(pn['a'] - 3, pn['b'] + 3, 'N')
     if pn['side'] == 'r': EL[m] = gap[m] - PO - PW - .1
+# ---------- Nebengleise aus OSM: Gleis 3 Giebel (U16), Wendegleis Pfostenwaeldle (U13), Gleiswechsel
+from types import SimpleNamespace
+def side_track(ids, snap=True):
+    c = np.vstack([np.array(seg(i)[0].coords) for i in ids]); l = LineString(c); m = max(int(l.length / STEP), 4)
+    P = np.array([l.interpolate(u).coords[0] for u in np.linspace(0, l.length, m + 1)]); e = P[[0, -1]].copy(); P = gaussian_filter(P, (1.2, 0), mode='nearest'); P[[0, -1]] = e
+    for k in (0, -1):          # Enden auf die geglaetteten Streckengleise ziehen
+        cand = min((T.line for T in (S, N)), key=lambda q: q.distance(Point(P[k]))); d_ = cand.distance(Point(P[k]))
+        if snap and d_ < 1.: q = np.array(cand.interpolate(cand.project(Point(P[k]))).coords[0]); w = np.clip(1 - np.arange(len(P)) * STEP / 18, 0, 1); P += (q - P[k]) * (w if k == 0 else w[::-1])[:, None]
+    T = np.gradient(P, axis=0); T /= np.hypot(*T.T)[:, None]; pr = np.array([S.line.project(Point(q)) for q in P])
+    return SimpleNamespace(P=P, T=T, N=np.column_stack([-T[:, 1], T[:, 0]]), s=np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))], h=np.interp(pr, S.s, S.h), pr=pr, line=LineString(P))
+G3 = side_track(['6c4b6894']); W13 = side_track(['b0cf6606']); W13b = side_track(['80939ce4']); X16 = side_track(['86ccd9e3']); X13 = side_track(['7f107b27'])
+SIDE = [G3, W13, W13b, X16, X13] + [side_track([i]) for i in ('45a6ef37', 'fe501b83', 'dff44b73', '653cee41')]
+for g_ in (G3, W13, W13b):
+    q = ((g_.P - S.P[np.clip((g_.pr / STEP).astype(int), 0, n - 1)]) * S.N[np.clip((g_.pr / STEP).astype(int), 0, n - 1)]).sum(1)
+    for u, v in zip(g_.pr, q):
+        i = int(round(u / STEP)); J = slice(max(i - 1, 0), i + 2)
+        if v < 0: EL[J] = np.minimum(EL[J], v - 2.2)
+        else: ER[J] = np.maximum(ER[J], v + 2.2)
 # Wilhelm-Geiger-Platz: breitere Halle mit offenem Lichthof (Lage von Treppen, Aufzuegen, Daechern aus OSM)
 WQ = 12.; WA, WB = 7836., 7880.; hall = mask(WA, WB); ER[hall] = WQ; EL[hall] = -WQ
 wq = np.linspace(0, math.pi / 2, 9)        # geschwungene Deckenkante: aussen bei km 7,851, zum Gleis hin bis 7,861
 wsq = [(7838., -WQ), (7838., WQ), (7851., WQ)] + [(7851 + 10 * math.sin(t), WQ - 7.5 * (1 - math.cos(t))) for t in wq[1:]] + [(7861 - 4 * (1 - math.cos(t)), 0 - WQ * math.sin(t)) for t in wq[1:]]
-def wpt(s_, q): i = min(max(s_ / STEP, 0), n - 1); I_ = np.arange(n); return tuple(float(np.interp(i, I_, S.P[:, k]) + np.interp(i, I_, S.N[:, k]) * q) for k in (0, 1))
+def wpt(s_, q): i = min(max(s_ / STEP, 0), n - 1); I_ = np.arange(n); return tuple(float(np.interp(i, I_, S.P[:, k]) + np.interp(i, I_, S.N[:, k]) * q + min(s_, 0) * S.T[0, k]) for k in (0, 1))
 wsq = [w for a, b in zip(wsq, wsq[1:] + wsq[:1]) for w in [tuple(np.array(a) + (np.array(b) - np.array(a)) * t) for t in np.linspace(0, 1, max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 2) + 1))[:-1]]]
 WELL = Polygon([wpt(*w) for w in wsq]); wh = lambda s_: float(np.interp(s_ / STEP, np.arange(n), S.h))
 assert WELL.is_valid
@@ -62,6 +80,19 @@ short = np.zeros(n, bool)
 for a, b in runs(bri):
     if (b - a) * STEP < 45: short[a:b+1] = True
 rail = S.h
+# ---------- Offene Haltestellen in Tieflage: Grubenumriss (Gleis-km, quer); Waende und Ausbau kommen von hier bzw. aus dem Spiel
+t_ = [(float(S.s[a]), float(S.s[b])) for a, b in runs(tun)]; near_ = lambda v: min((x for q in t_ for x in q), key=lambda x: abs(x - v))
+gE, lW, lE, fE = near_(37), near_(4199), near_(4262), near_(7154)
+def dens(c): return [tuple(np.array(a) + (np.array(b) - np.array(a)) * t) for a, b in zip(c, c[1:] + c[:1]) for t in np.linspace(0, 1, max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 2) + 1))[:-1]]
+PITS = {'Gerlingen': [(-27.3, -8.8), (-27.3, -3.2), (-10.2, -3.2), (-10.2, 5.5), (6.5, 5.5), (6.5, 9.), (gE, 9.), (gE, -9.2), (-1.5, -9.2), (-4.2, -12.2), (-8.0, -8.8)],
+        'Weilimdorf Löwen-Markt': [(lW, -8.6), (4203, -10.6), (lE, -10.6), (lE, 12.5), (4250, 13.5), (4236, 14.), (4222, 14.2), (4208, 12.), (lW, 7.5)],
+        'Föhrich': [(7110, -9.7), (fE, -9.7), (fE, 10.4), (7126, 10.4), (7119, 5.8), (7110, 5.8)]}
+PSQ = {k: dens(v) for k, v in PITS.items()}; PITS = {k: Polygon([wpt(*w) for w in v]) for k, v in PSQ.items()}
+for k, v in PITS.items(): assert v.is_valid, k
+pitm = np.zeros(n, bool)
+for v in PSQ.values(): pitm |= mask(min(q[0] for q in v), max(q[0] for q in v))
+pitm &= ~tun
+ALLPIT = shapely.union_all(list(PITS.values())); BUS90 = Polygon([wpt(*w) for w in ((1784, -17.5), (1829, -17.5), (1829, -8.6), (1784, -8.6))])      # Bussteig Giebel frei von Bewuchs
 
 # ---------- Gelaende
 def ground(x, z):
@@ -74,7 +105,7 @@ def ground(x, z):
     dd = np.where(beyond_end, np.maximum(dd, dist), dd)
     zone = np.zeros(len(x), int); h = g.copy(); base = rail[i] - .75
     op = ~tun[i] & ~bri[i]; delta = g - base
-    wall = op & (delta > 1.6)
+    pit = pitm[i]; op &= ~pit; wall = op & (delta > 1.6)
     lo = op & ~wall
     h[lo] = base[lo] + np.sign(delta[lo]) * np.minimum(np.abs(delta[lo]), dd[lo] * .45)
     h[wall] = np.where(dd[wall] < 2.9, base[wall], g[wall])
@@ -164,6 +195,35 @@ for a, b in runs(tun):
         M('concrete', *c[0], 256).quad((c[k, 0], lo[0], c[k, 1]), (c[k + 1, 0], lo[1], c[k + 1, 1]), (c[k + 1, 0], gy[k + 1] + .18, c[k + 1, 1]), (c[k, 0], gy[k] + .18, c[k, 1]), (nr[0], 0, nr[1]), (.74, .73, .69), ((k * 2, 0), (k * 2 + 2, 0), (k * 2 + 2, 1.4), (k * 2, 1.4)))
     ring = shapely.segmentize(WELL.buffer(3.1, join_style='mitre'), 2.); rc = [np.array(ring.exterior.coords)[:-1], np.array(WELL.exterior.coords)[:-1]]; V = np.concatenate(rc); t = earcut.triangulate_float64(V, np.array([len(rc[0]), len(V)], np.uint32)).reshape(-1, 3)
     M('platform', *V[0], 256).add(np.column_stack([V[:, 0], ground(V[:, 0], V[:, 1])[0] + np.r_[np.full(len(rc[0]), .02), np.full(len(rc[1]), .18)], V[:, 1]]), (0, 1, 0), (0, 0), (.66, .64, .60), t)
+# Nebengleise: Schotter, Schienen, Prellboecke im Spiel
+for T in SIDE:
+    I = np.arange(len(T.P)); sweep('ballast', I, [(-2.3, -.75), (-1.7, -.208), (1.7, -.208), (2.3, -.75)], (.42, .39, .36), T)
+    for g_ in (-.7175, .7175):
+        sweep('rail', I, [(g_ - .036, -.02), (g_ - .036, 0), (g_ + .036, 0), (g_ + .036, -.02)], (.72, .72, .74), T)
+        for e in (-1, 1): sweep('rail', I, [(g_ + e * .07, -.17), (g_ + e * .012, -.13), (g_ + e * .012, -.03), (g_ + e * .036, -.02)], (.30, .20, .15), T)
+    if any(T is q for q in (G3, W13, W13b)): sweep('wire', I, [(-.012, 5.0), (.012, 5.0)], (.12, .12, .12), T); sweep('wire', I, [(0., 4.99), (0., 5.02)], (.12, .12, .12), T)
+# Gruben: Waende bis zum Gelaende, Stirnwand ueber den Tunnelmuendern, Pflasterrand
+def poly_add(mat, g, hf, col, up=1):
+    for g in getattr(g, 'geoms', [g]):
+        if g.geom_type != 'Polygon' or g.area < .05: continue
+        g = shapely.segmentize(g, 2.); rs = [np.array(g.exterior.coords)[:-1]] + [np.array(r.coords)[:-1] for r in g.interiors]; V = np.concatenate(rs)
+        t = earcut.triangulate_float64(V, np.cumsum([len(r) for r in rs]).astype(np.uint32)).reshape(-1, 3); M(mat, *V[0], 256).add(np.column_stack([V[:, 0], hf(V[:, 0], V[:, 1]), V[:, 1]]), (0, up, 0), (0, 0), col, t)
+PCOL = {'Gerlingen': (.64, .63, .60), 'Weilimdorf Löwen-Markt': (.70, .66, .60), 'Föhrich': (.66, .62, .54)}
+for k, sq_ in PSQ.items():
+    pg = PITS[k]; c = np.array(pg.exterior.coords)[:-1]; gy = ground(c[:, 0], c[:, 1])[0] + .04; mid = np.array(pg.representative_point().coords[0]); ccw = pg.exterior.is_ccw
+    for j in range(len(c)):
+        a, b = j, (j + 1) % len(c); (sa, qa), (sb, qb) = sq_[a], sq_[b]; qm = (qa + qb) / 2; sm = (sa + sb) / 2; ii = int(np.clip(sm / STEP, 0, n - 1)); lo = -.8
+        if abs(sa - sb) < .3 and EL[ii] - .3 < qm < ER[ii] + .3 and sm > -5:
+            if any(abs(sm - x) < .5 for x in (gE, lW, lE, fE)): lo = TOP
+            elif k == 'Föhrich': continue
+        if k == 'Gerlingen' and qm < -9.1 and sm > -1.6 and abs(qa - qb) < .1: lo = TOP
+        e = c[b] - c[a]; nr = np.array([-e[1], e[0]]) / (np.hypot(*e) + 1e-9) * (1 if ccw else -1); y0 = [wh(sa) + lo, wh(sb) + lo]; ln = np.hypot(*e)
+        M('concrete', *c[a], 256).quad((c[a, 0], y0[0], c[a, 1]), (c[b, 0], y0[1], c[b, 1]), (c[b, 0], gy[b], c[b, 1]), (c[a, 0], gy[a], c[a, 1]), (nr[0], 0, nr[1]), PCOL[k], ((j * 2, lo), (j * 2 + ln, lo), (j * 2 + ln, gy[b] - wh(sb)), (j * 2, gy[a] - wh(sa))))
+    ring = pg.buffer(3.1, join_style='mitre').difference(pg)
+    if k == 'Föhrich': ring = ring.difference(Polygon([wpt(7100, -10.3), wpt(7110, -10.3), wpt(7110, 5.8), wpt(7100, 5.8)]))
+    poly_add('platform', ring, lambda x, z: ground(x, z)[0] + .04, (.42, .50, .30) if k == 'Föhrich' else (.66, .64, .60))
+# Gerlingen: noerdliches Gleis liegt unter einer auskragenden Decke
+J = np.arange(0, int(round(gE / STEP)) + 1); sweep('tunnel', J, [(EL, -.75), (EL, TOP)], (.5, .49, .47)); sweep('concrete', J, [(EL, TOP), (np.full(n, -9.2), TOP)], (.55, .54, .52))
 # Bruecken
 for a, b in runs(bri):
     I = np.arange(max(a - 2, 0), b + 3)
@@ -182,7 +242,7 @@ for a, b in runs(~tun & (-gap > 3.3)):
 gdem = {sd: R.dem(*(S.P + S.N * (e + o)[:, None]).T) for sd, e, o in (('r', ER, 2.), ('l', EL, -2.))}
 for sd, E, sg in (('r', ER, 1), ('l', EL, -1)):
     top = np.maximum(gdem[sd] - rail, R.ground - rail) + .5
-    m = ~tun & ~bri & (gdem[sd] - rail > .7)
+    m = ~tun & ~bri & ~pitm & (gdem[sd] - rail > .7)
     for a, b in runs(m):
         if b - a < 3: continue
         I = np.arange(max(a - 1, 0), min(b + 2, n))
@@ -192,7 +252,7 @@ for sd, E, sg in (('r', ER, 1), ('l', EL, -1)):
 portals = []
 for a, b in runs(tun):
     for i, inw in ((a, 1), (b, -1)):
-        if i < 3 or i > n - 4: continue
+        if i < 3 or i > n - 4 or pitm[min(i + 1, n - 1)] or pitm[max(i - 1, 0)]: continue
         p, nr, t = S.P[i], S.N[i], S.T[i] * inw; y = rail[i]
         gtop = max(R.ground[i] - y, 6.5) + 1.1
         W = lambda q, h_, l=0.: (p[0] + nr[0] * q + t[0] * l, y + h_, p[1] + nr[1] * q + t[1] * l)
@@ -214,7 +274,11 @@ for nm, ps, pn in ST:
             far = None
             O = N if T is S else S; dO = np.array([O.line.distance(Point(q)) for q in T.P])
             far = np.maximum(dO / 2 - PO, .6)
+        if nm == 'Giebel' and T is N:      # Mittelbahnsteig zu Gleis 3: Rueckkante folgt dem Bogen
+            jj = np.array([cKDTree(G3.P).query(q)[0] for q in N.P[I]]); inr = np.array([G3.line.project(Point(q)) for q in N.P[I]]) < G3.s[-1] - .5
+            far = np.full(len(N.P), PW); far[I] = np.where(inr, np.minimum(PW, jj - 2 * PO), PW)
         q0, q1 = sg * PO, sg * (PO + far)
+        if nm == 'Giebel' and T is N: sweep('platform', I[inr], [(q1 + .28, PH + .004), (q1, PH + .004)], (.86, .86, .84), T)
         sweep('platform', I, [(q0, -.75), (q0, PH - .12)], (.56, .55, .53), T)
         sweep('platform', I, [(q0, PH - .12), (q0 - sg * .04, PH), (sg * (PO + .28), PH)], (.86, .86, .84), T)
         sweep('platform', I, [(sg * (PO + .28), PH), (sg * (PO + .85), PH)], (.66, .66, .64), T)
@@ -354,6 +418,7 @@ def free(x, z):
     return k in blocked and not blocked[k][min(int(z - k[1] * TILE), 511), min(int(x - k[0] * TILE), 511)]
 
 # ---------- Gelaendenetz
+HOLES = shapely.union_all([WELL, *PITS.values()])
 def terrain(x0, z0, size, res, tx, tz):
     m = int(size / res) + 1; X, Z = np.meshgrid(x0 + np.arange(m) * res, z0 + np.arange(m) * res)
     H, Zn, _ = ground(X, Z)
@@ -362,11 +427,13 @@ def terrain(x0, z0, size, res, tx, tz):
     j, i = np.meshgrid(np.arange(m - 1), np.arange(m - 1), indexing='ij'); a = (j * m + i).ravel()
     f = np.concatenate([np.column_stack([a, a + 1, a + m]), np.column_stack([a + 1, a + m + 1, a + m])]); zf = Zn.ravel()[f]
     f = f[~((zf == 1).any(1) & (zf == 2).any(1))]
-    if WELL.intersects(box(x0, z0, x0 + size, z0 + size)):
-        tp = np.stack([X, Z], -1).reshape(-1, 2)[f]; f = f[~np.array([WELL.intersects(Polygon(q)) for q in tp])]
+    for pg in (WELL, *PITS.values()):
+        if len(f) and pg.intersects(box(x0, z0, x0 + size, z0 + size)): tp = np.stack([X, Z], -1).reshape(-1, 2)[f]; f = f[~np.array([pg.intersects(Polygon(q)) for q in tp])]
     ms = meshes.setdefault((f'ground_{tx}_{tz}', int(x0), int(z0), int(size)), Mesh()); ms.add(V, nr.reshape(-1, 3), uv, (1, 1, 1), f)
     for e in (np.arange(m), np.arange(m) + m * (m - 1), np.arange(m) * m, np.arange(m) * m + m - 1):     # Schuerzen gegen Spalten
         lo = V[e].copy(); lo[:, 1] -= 2.5 if res < 5 else 9; k = np.arange(m - 1)
+        ed = LineString(V[e][:, [0, 2]])
+        if ed.intersects(HOLES): k = k[~np.array([LineString(V[e][j:j + 2][:, [0, 2]]).intersects(HOLES) for j in k])]
         ms.add(np.concatenate([V[e], lo]), (0, 1, 0), np.concatenate([uv[e], uv[e]]), (1, 1, 1), np.concatenate([np.column_stack([k, k + 1, k + m]), np.column_stack([k + 1, k + m + 1, k + m])]))
 for tx, tz in tiles:
     for a in range(4):
@@ -384,7 +451,7 @@ for g, f in blds:
         rc = np.array(g.minimum_rotated_rectangle.exterior.coords)[:4]; e_ = [(rc[k], rc[(k + 1) % 4]) for k in range(4)]; e_ = sorted(e_, key=lambda q: -np.hypot(*(q[1] - q[0])))[:2]
         a, b = min(e_, key=lambda q: S.line.distance(Point((q[0] + q[1]) / 2))); nv = (a + b) / 2 - np.array(g.centroid.coords[0]); nv /= np.hypot(*nv)
         landmark = dict(x=round(float((a + b)[0] / 2), 2), z=round(float((a + b)[1] / 2), 2), y=round(float(ground(rc[:, 0], rc[:, 1])[0].min()), 2), yaw=round(math.atan2(nv[0], nv[1]), 4), len=round(float(np.hypot(*(b - a))), 1), dep=round(float(g.area / np.hypot(*(b - a))) + 1, 1)); print('Bahnhof', landmark); continue
-    if g.intersects(openline) or g.intersects(WELL): continue
+    if g.intersects(openline) or g.intersects(WELL) or g.intersection(ALLPIT).area > 1.: continue
     g = g.simplify(.4); A = g.area
     if A < 9 or g.geom_type != 'Polygon': continue
     cl = f['class']; st_ = f['subtype']; c = g.centroid
@@ -393,7 +460,7 @@ for g, f in blds:
     H *= rng.uniform(.94, 1.06); ext = np.array(shapely.geometry.polygon.orient(g).exterior.coords)[:-1]
     base = float(ground(ext[:, 0], ext[:, 1])[0].min()) ; mr = g.minimum_rotated_rectangle; rect = mr.geom_type == 'Polygon' and A / mr.area > .86
     rs_ = f['roof_shape']; gable = rect and H < 16 and A > 50 and (rs_ in ('gabled', 'hipped', 'half_hipped', 'gambrel') or (rs_ is None and A < 420 and (st_ in ('residential', None))))
-    wc = WALLS[rng.integers(8)] if st_ in (None, 'residential') else [(.80, .80, .78), (.72, .74, .75), (.87, .84, .78)][rng.integers(3)]
+    wc = (.42, .62, .64) if (f['names'] or {}).get('primary') == 'VHS' else WALLS[rng.integers(8)] if st_ in (None, 'residential') else [(.80, .80, .78), (.72, .74, .75), (.87, .84, .78)][rng.integers(3)]
     seed = rng.random(); ms = M('building', c.x, c.y, 256); L = 0.; small = H < 3.2 or cl in ('greenhouse',)
     if gable:
         rc = np.array(shapely.geometry.polygon.orient(mr).exterior.coords)[:4]
@@ -442,24 +509,28 @@ for x, z, sc in cand:
     k = (int(x // 3), int(z // 3))
     if k in seen or not free(x, z): continue
     seen.add(k); h = float(ground([x], [z])[0][0]); dd, i = kS.query((x, z))
-    if dd < 8 and not tun[i] or WELL.distance(Point(x, z)) < 3.5: continue
+    if dd < 8 and not tun[i] or WELL.distance(Point(x, z)) < 3.5 or ALLPIT.distance(Point(x, z)) < 2.5 or BUS90.contains(Point(x, z)) or G3.line.distance(Point(x, z)) < 5 or W13.line.distance(Point(x, z)) < 5: continue
     inst['tree_b' if rng.random() < .2 else 'tree_a'].append((x, h - .15, z, sc * rng.uniform(.75, 1.25), rng.uniform(0, 6.28)))
 for T in (S, N):
     for u in np.arange(.3, T.L, .65):
         x, z = (np.interp(u, T.s, T.P[:, k]) for k in (0, 1)); i = min(int(u / STEP), len(T.P) - 1)
         inst['sleeper'].append((x, float(np.interp(u, T.s, T.h)) - .21, z, 1., math.atan2(-T.T[i, 0], -T.T[i, 1])))
+for T in SIDE:
+    for u in np.arange(.3, T.s[-1], .65):
+        x, z, y = np.interp(u, T.s, T.P[:, 0]), np.interp(u, T.s, T.P[:, 1]), np.interp(u, T.s, T.h); i = min(int(u / STEP), len(T.P) - 1)
+        inst['sleeper'].append((x, y - .212, z, 1., math.atan2(-T.T[i, 0], -T.T[i, 1])))
 for i in range(0, n, 1):
-    if tun[i] or bri[i]: continue
+    if tun[i] or bri[i] or pitm[i]: continue
     for sd, E in ((1, ER[i]), (-1, -EL[i])):
         for _ in range(6):
             q = E + .9 + rng.exponential(3.2); p = S.P[i] + sd * S.N[i] * q + S.T[i] * rng.uniform(-1.3, 1.3)
-            if q > 16 or not free(*p): continue
+            if q > 16 or not free(*p) or BUS90.contains(Point(*p)): continue
             k = (int(p[0] // TILE), int(p[1] // TILE))
             if green[k][min(int(p[1] - k[1] * TILE), 511), min(int(p[0] - k[0] * TILE), 511)]: inst['grass'].append((p[0], float(ground([p[0]], [p[1]])[0][0]) - .03, p[1], rng.uniform(.5, 1.25), rng.uniform(0, 6.28)))
 u = 20.; plats = [(p['a'], p['b']) for _, p, _ in ST]
 while u < S.L - 5:
     i = int(u / STEP); yaw = math.atan2(-S.T[i, 0], -S.T[i, 1])
-    if not tun[i]:
+    if not tun[i] and u > gE:
         if any(abs(u - c[0]) < 7 for c in cross): u += 7; continue
         q_ = S.P[i] + S.N[i] * ER[i]; inst['mast'].append((q_[0], rail[i], q_[1], ER[i], EL[i], gap[i], yaw))
     u += 38
@@ -508,6 +579,27 @@ def direction(T, rev, idx_p):
     sig.sort(key=lambda g: g['s'])
     return dict(p=np.column_stack([P[:, 0], H, P[:, 1]]).round(3).ravel().tolist(), s=s.round(3).tolist(), length=float(L), tunnel=[[float(s[a]), float(s[b])] for a, b in runs(tn)], limits=lim, stations=st, signals=sig, xs=[round(f(float(to_T(c[0]))), 1) for c in cross])
 data = dict(east=direction(S, False, 1), west=direction(N, True, 2), portals=portals, landmark=landmark, wgp=dict(a=WA, b=WB, q=WQ, gap=round(float(gap[hall].mean()), 2), rim=np.column_stack([np.array(WELL.exterior.coords)[:, 0], ground(*np.array(WELL.exterior.coords).T)[0] + .18, np.array(WELL.exterior.coords)[:, 1]]).round(2).ravel().tolist()))
+def joined(parts):
+    P = np.concatenate([p for p, _ in parts]); H = np.concatenate([h for _, h in parts]); k = np.r_[True, np.hypot(*np.diff(P, axis=0).T) > .6]; P, H = P[k], H[k]
+    P = np.column_stack([gaussian_filter(P[:, i], 1.0, mode='nearest') for i in (0, 1)]); s = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; return P, H, s
+def cut(T, a, b):            # Abschnitt zwischen Sued-km a -> b
+    pr = getattr(T, 'pr', None); pr = np.interp(T.ref, np.arange(n), S.s) if pr is None else pr; i = np.flatnonzero((pr >= min(a, b)) & (pr <= max(a, b))); i = i if (pr[i[-1]] > pr[i[0]]) == (b > a) else i[::-1]; return T.P[i], T.h[i]
+S.ref = np.arange(n) if not hasattr(S, 'ref') else S.ref
+BR = dict(u16w=([cut(N, S.L, X16.pr.min() if False else G3.pr.max()), cut(G3, 9e9, 0)], 'west', 'Giebel'), u16e=([cut(G3, 0, 9e9), cut(N, G3.pr.max(), X16.pr.min()), cut(X16, 0, 9e9), cut(S, X16.pr.max(), S.L)], 'east', 'Giebel'),
+          u13w=([cut(N, S.L, X13.pr.max()), cut(X13, 9e9, 0), cut(S, X13.pr.min(), W13.pr.max()), cut(W13, 9e9, 0)], 'west', None), u13e=([cut(W13, 0, 9e9), cut(S, W13.pr.max(), S.L)], 'east', None))
+data['branches'] = {}
+for k, (pt_, d_, own_) in BR.items():
+    P, H, s_ = joined(pt_); l = LineString(P); T = N if d_ == 'west' else S; base_ = data[d_]['stations']; st = []; full = np.array(data[d_]['p']).reshape(-1, 3)
+    for q in base_:
+        i = int(np.argmin(np.abs(np.array(data[d_]['s']) - q['stop']))); x = Point(full[i, 0], full[i, 2])
+        if l.distance(x) < .6 and q['name'] != own_: u = l.project(x); st.append(dict(name=q['name'], stop=round(u, 1), side=q['side']))
+    if own_: st = st + [dict(name=own_, stop=round(s_[-1] - 3, 1), side='l')] if d_ == 'west' else [dict(name=own_, stop=round(41., 1), side='r')] + st
+    else: st = st + [dict(name='Wendegleis', stop=round(s_[-1] - 4, 1), side='')] if d_ == 'west' else st
+    data['branches'][k] = dict(p=np.column_stack([P[:, 0], H, P[:, 1]]).round(3).ravel().tolist(), s=s_.round(3).tolist(), length=float(s_[-1]), stations=st); print(k, round(s_[-1]), 'max Sprung', round(float(np.diff(s_).max()), 1), [(q['name'][:9], q['stop']) for q in st])
+data['pits'] = {k: np.column_stack([np.array(v.exterior.coords)[:, 0], ground(*np.array(v.exterior.coords).T)[0] + .04, np.array(v.exterior.coords)[:, 1]]).round(2).ravel().tolist() for k, v in PITS.items()}
+data['tends'] = dict(gE=gE, lW=lW, lE=lE, fE=fE)
+data['buffers'] = [[float(T.P[e, 0]), float(T.h[e]), float(T.P[e, 1]), math.atan2(*(T.T[e] * d__))] for T, e, d__ in ((G3, -1, 1), (W13, -1, 1), (W13b, -1, 1), (S, 0, -1), (N, 0, -1))]
+data['g3'] = np.column_stack([G3.P[:, 0], G3.h, G3.P[:, 1]]).round(2).ravel().tolist()
 ways = []
 for r in roads:
     if r['c'] in ('primary', 'secondary', 'tertiary', 'residential', 'unclassified') and not r['b'] and not r['t'] and r['g'].distance(S.line) < 160 and r['g'].length > 60:

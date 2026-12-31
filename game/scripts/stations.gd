@@ -10,6 +10,62 @@ var p: TrackPath
 var dn: String
 var tun: Array
 var wgp: WGP
+var built := {}       # eigens nachgebaute Haltestellen: Name -> Bau
+var _east: TrackPath
+var _gieb: Giebel
+const SHELTER := {"Giebel": [[1846.5], [1838.5, 1803.5]], "Feuerbach Pfostenwäldle": [[5876.5, 5914.5], [6006.5, 6044.0]]}
+
+func zones(name: String) -> Array: return _gieb.zones() if name == "Giebel" and _gieb else built[name].zones() if built.has(name) and built[name].has_method("zones") else []
+
+## Weltpunkt -> (Gleis-km, quer), gesucht um km u0
+func uq(t: TrackPath, pt: Vector3, u0: float, span: float) -> Vector2:
+	var best := u0; var bd := 1e18
+	var u := u0 - span
+	while u <= u0 + span:
+		var d := Vector2(t.pos(u).x - pt.x, t.pos(u).z - pt.z).length_squared()
+		if d < bd: bd = d; best = u
+		u += 1.0
+	for k in 2:
+		best += (pt - t.pos(best)).dot(t.dir(best))
+	var r := t.dir(best).cross(Vector3.UP).normalized()
+	return Vector2(best, (pt - t.pos(best)).dot(r))
+
+## Gelaender am Rand einer Grube; skip(u, q) laesst Oeffnungen frei
+func rim(name: String, bau: Bau, mat: Material, glazed: bool, skip: Callable) -> void:
+	if not w.route.has("pits"): return
+	var r: Array = w.route.pits[name]
+	var b := MB.new()
+	for i in range(0, r.size() - 3, 3):
+		var a := Vector3(r[i], r[i + 1], r[i + 2]); var c := Vector3(r[i + 3], r[i + 4], r[i + 5])
+		var k := uq(p, (a + c) / 2.0, p_near(bau), 80.0)
+		if skip.call(k.x, k.y): continue
+		a -= bau.o; c -= bau.o
+		b.bar(mat, a, a + Vector3.UP * 1.1, 0.03)
+		b.bar(mat, a + Vector3.UP * 1.1, c + Vector3.UP * 1.1, 0.03)
+		if glazed: b.quad(m.glass, a + Vector3.UP * 0.12, c + Vector3.UP * 0.12, c + Vector3.UP * 1.0, a + Vector3.UP * 1.0, Vector3.ZERO)
+		else:
+			for y in [0.25, 0.5, 0.75]: b.bar(mat, a + Vector3.UP * y, c + Vector3.UP * y, 0.012)
+	bau._put(b, 500.0)
+
+func p_near(bau: Bau) -> float: return bau.u0
+
+## Prellboecke, Bussteig Giebel, Tafeln am Wendegleis
+func _extras() -> void:
+	if not w.route.has("buffers"): return
+	for x in w.route.buffers:
+		var b := MB.new()
+		for e in [-0.72, 0.72]:
+			b.bar(m.black, Vector3(e, 0.05, -2.6), Vector3(e * 0.8, 0.85, -0.4), 0.06)
+			b.bar(m.black, Vector3(e, 0.05, 0.0), Vector3(e * 0.8, 0.9, -0.4), 0.06)
+		b.box(m.black, Vector3(-0.85, 0.7, -0.5), Vector3(0.85, 0.95, -0.3))
+		b.box(w._std(Color("c8381e"), 0.6, 0.1 + w.night * 0.4), Vector3(-0.38, 0.45, -0.62), Vector3(0.38, 0.82, -0.52))
+		b.box(m.white, Vector3(-0.42, 0.41, -0.6), Vector3(0.42, 0.86, -0.54))
+		var n := b.node()
+		n.position = Vector3(x[0], x[1], x[2])
+		n.rotation.y = x[3]
+		n.visibility_range_end = 400.0
+		w.add_child(n)
+	_gieb = Giebel.new(self, p)
 var clocks := []      # [Stunden-, Minutenzeiger]
 var m := {}
 var _rail := []; var _lamp := []; var _wall := []; var _can := []; var _ycol := []
@@ -203,18 +259,28 @@ func build(d: String, path: TrackPath, stations: Array, tunnels: Array) -> void:
 	dn = d
 	p = path
 	tun = tunnels
+	if d == "east": _east = path
+	var ends: Dictionary = w.route.get("tends", {})
+	if dn == "east":
+		_extras()
+		for st in stations:
+			match st.name:
+				"Gerlingen": built[st.name] = Gerlingen.new(self, p, st)
+				"Weilimdorf Löwen-Markt": built[st.name] = Loewenmarkt.new(self, p, st, ends)
+				"Föhrich": built[st.name] = Foehrich.new(self, p, st, ends)
+				"Rastatter Straße": built[st.name] = Rastatter.new(self, p, st)
 	for st in stations:
 		var sg := 1.0 if st.side == "r" else -1.0
 		var far: float = 1.42 + st.far
 		var nm: String = st.name
-		if nm == "Gerlingen":
-			if dn == "east": _gerlingen(st, sg)
-			continue
 		var back := sg * (far - 0.45)
 		var su := sign_pos(st, dn == "east")
 		if su >= 0.0: _sign(su, sg * (far - 1.15), nm, dn == "east")
+		if built.has(nm): continue
 		if nm == "Wilhelm-Geiger-Platz" and w.route.has("wgp"):
-			if dn == "east": wgp = WGP.new(self, p, w.route.wgp, st)
+			if dn == "east": 
+				wgp = WGP.new(self, p, w.route.wgp, st)
+				built[nm] = wgp
 			continue
 		if not st.roof:       # Tunnelbahnhof
 			for k in 4: _board(lerpf(st.a + 11.0, st.b - 11.0, k / 3.0), sg * (far - 0.12), nm, false)
@@ -242,7 +308,11 @@ func build(d: String, path: TrackPath, stations: Array, tunnels: Array) -> void:
 			for k in 2: _board(lerpf(st.a, st.b, 0.3 + 0.4 * k), sg * (far - 0.3), nm)
 			for k in [0.42, 0.58]: _bench(lerpf(st.a, st.b, k), sg * (far - 1.0))
 		else:
-			for k in [0.3, 0.68]: _shelter(lerpf(st.a, st.b, k), sg, far, nm, sied)
+			var at := []
+			if SHELTER.has(nm):       # Lage der Daecher aus OpenStreetMap
+				for x in SHELTER[nm][0 if dn == "east" else 1]: at.append(x if dn == "east" else uq(p, _east.pos(x), (st.a + st.b) / 2.0, 90.0).x)
+			else: at = [lerpf(st.a, st.b, 0.3), lerpf(st.a, st.b, 0.68)]
+			for k in at: _shelter(k, sg, far, nm, sied)
 			_board(lerpf(st.a, st.b, 0.49), sg * (far - 0.3), nm)
 		if sied and dn == "west":
 			var cols := ["7a4a9c", "4f9fd6", "44b07a", "d9c93a", "e89a2c", "4f9fd6"]
@@ -270,59 +340,15 @@ func _omni(n: Node3D, y: float) -> void:
 	o.distance_fade_begin = 110.0
 	n.add_child(o)
 
-func _ceiling(st: Dictionary, sg: float) -> void:
+func _ceiling(st: Dictionary, sg: float, off := 0.0) -> void:
 	var lm := w._std(Color(1, 0.97, 0.88), 0.5, 2.0)
 	for k in 10:
 		var u := lerpf(st.a + 4, st.b - 4, k / 9.0)
 		if not _in(u): continue
 		var b := MB.new()
 		b.box(lm, Vector3(-0.08, 3.62, -2.6), Vector3(0.08, 3.70, 2.6))
-		var n := _node(u, sg * 2.6, b)
+		var n := _node(u, sg * (2.6 + off), b)
 		if k % 3 == 1: _omni(n, 3.2)
-
-## Gerlingen: Mittelbahnsteig mit Glasdach, Portalrahmen, Zielanzeigern
-func _gerlingen(st: Dictionary, sg: float) -> void:
-	var mid: float = sg * (1.42 + st.far / 2.0)
-	var lm := w._std(Color(1, 0.98, 0.9), 0.5, 0.6 + w.night * 2.0)
-	var u: float = st.a + 5.0
-	var k := 0
-	while u < st.b - 3.0:
-		var b := MB.new()
-		b.box(m.post, Vector3(-0.09, 0, -0.09), Vector3(0.09, 3.6, 0.09))
-		b.box(m.post, Vector3(-2.2, 3.5, -0.06), Vector3(2.2, 3.62, 0.06))
-		for s in [-1.0, 1.0]: b.box(lm, Vector3(minf(s * 1.3, s * 2.3), 3.42, -0.09), Vector3(maxf(s * 1.3, s * 2.3), 3.5, 0.09))
-		var txt := k % 2 == 1
-		if txt:
-			b.box(m.dark, Vector3(-1.75, 2.93, -0.05), Vector3(1.75, 2.99, 0.05))
-			for s in [-1.0, 1.0]:
-				b.box(m.board, Vector3(minf(s * 0.15, s * 1.7), 2.45, -0.06), Vector3(maxf(s * 0.15, s * 1.7), 2.9, 0.06))
-				for f in [-1.0, 1.0]: b.box(w._std(COL.U6, 0.8, w.night * 0.5), Vector3(s * 0.925 - 0.55 * f - 0.14, 2.62, minf(0, f * 0.066)), Vector3(s * 0.925 - 0.55 * f + 0.14, 2.8, maxf(0, f * 0.066)))
-		var n := _node(u, mid, b, 300.0)
-		if txt:
-			for s in [-1.0, 1.0]:
-				for f in [-1.0, 1.0]:
-					var yaw := 0.0 if f > 0 else PI
-					_lab(n, Vector3(s * 0.925 - 0.55 * f, 2.71, f * 0.07), yaw, "U6", 0.17, 0.25, Color.WHITE, true)
-					_lab(n, Vector3(s * 0.925 - 0.36 * f, 2.71, f * 0.07), yaw, "Flughafen/Messe", 0.17, 1.0, Color(0.05, 0.05, 0.06), true, HORIZONTAL_ALIGNMENT_LEFT)
-		else: _bench(u + 1.2, mid)
-		if _in(u) and k % 2 == 1 or w.night > 0.2: _omni(n, 3.1)
-		u += 9.0
-		k += 1
-	for z in [0.22, 0.5, 0.78]: _board(lerpf(st.a, st.b, z), mid, st.name)
-	_clock(st.a + 27.0, mid)
-	# Glasdach ueber dem offenen Teil: geneigte Scheiben auf Rohrrahmen
-	var g := MB.new()
-	var len_ := 30.0
-	var hy := func(x: float) -> float: return 6.5 + (x + 4.2) * 0.17
-	for i in 7:
-		var z := -len_ / 2 + i * len_ / 6
-		g.bar(m.dark, Vector3(-4.2, hy.call(-4.2) - 0.12, z), Vector3(4.2, hy.call(4.2) - 0.12, z), 0.06)
-	for i in 5:
-		var x := -4.2 + i * 2.1
-		g.bar(m.dark, Vector3(x, hy.call(x) - 0.06, -len_ / 2), Vector3(x, hy.call(x) - 0.06, len_ / 2), 0.035)
-	g.quad(m.glass, Vector3(-4.3, hy.call(-4.3), -len_ / 2 - 0.3), Vector3(4.3, hy.call(4.3), -len_ / 2 - 0.3), Vector3(4.3, hy.call(4.3), len_ / 2 + 0.3), Vector3(-4.3, hy.call(-4.3), len_ / 2 + 0.3), Vector3.ZERO)
-	for z in [-12.5, 0.0, 12.5]: g.cyl(m.steel, Vector3(0, 0, z), Vector3(0, hy.call(0.0) - 0.12, z), 0.09, 10, false)
-	_node(st.a + len_ / 2 - 1.0, mid, g, 600.0)
 
 ## Reihenbauteile als Instanzen
 func _flush() -> void:

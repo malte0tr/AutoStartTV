@@ -24,6 +24,7 @@ var _opp: TrackPath
 var _t := 0.0
 var halts: Stations
 
+const HALLS := {"Wilhelm-Geiger-Platz": 28.0, "Gerlingen": 24.0, "Weilimdorf Löwen-Markt": 38.0, "Föhrich": 26.0}
 const SKY := {"tag": [Color("3f77b8"), Color("b9cbd8"), 1.05, 0.5, Vector3(-46, 35, 0), Color(1, 0.96, 0.88), 0.0],
 	"abend": [Color("3a4a78"), Color("e8a56c"), 0.85, 0.42, Vector3(-9, 62, 0), Color(1, 0.68, 0.42), 0.45],
 	"nacht": [Color("05070f"), Color("1c2336"), 0.07, 0.34, Vector3(-50, -60, 0), Color(0.6, 0.7, 1), 1.0]}
@@ -110,7 +111,9 @@ func update(dt: float, cam: Vector3, tunnel: bool) -> void:
 	halts.tick(sim.time)
 	tun = move_toward(tun, 1.0 if tunnel else 0.0, dt * 1.6)
 	var dark := tun        # im Lichthof Wilhelm-Geiger-Platz faellt Tageslicht herein
-	var hall := 1.0 - smoothstep(28.0, 60.0, cam.distance_to(halts.wgp.o)) if halts.wgp else 0.0
+	var hall := 0.0
+	for k in HALLS:       # offene Hallen: halbe Laenge, in der noch Tageslicht herrscht
+		if halts.built.has(k): hall = maxf(hall, 1.0 - smoothstep(HALLS[k], HALLS[k] + 32.0, cam.distance_to(halts.built[k].o)))
 	dark *= 1.0 - (0.9 if sun.shadow_enabled else 0.3) * hall
 	env.ambient_light_energy = lerpf(day_ambient, lerpf(0.42, 0.42 + 0.5 * (1.0 - night), hall), tun)
 	sun.light_energy = day_sun * (1.0 - dark)

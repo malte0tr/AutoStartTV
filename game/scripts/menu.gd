@@ -3,6 +3,7 @@ class_name MainMenu extends Control
 
 signal start
 signal changed
+signal view(i: int)
 
 var route: Dictionary
 var opt: Dictionary
@@ -50,12 +51,13 @@ func _ready() -> void:
 		for r in result: UI.text(pv, r, 17)
 	var tb := HBoxContainer.new()
 	v.add_child(tb)
-	for i in 3:
-		_tabs.append(UI.button(tb, ["Fahrt", "Tastatur", "Ton und Bild"][i], show_page.bind(i), 176, 40))
+	_tabs.resize(4)
+	for i in [0, 3, 1, 2]:
+		_tabs[i] = UI.button(tb, ["Fahrt", "Tastatur", "Ton und Bild", "Haltestellen ansehen"][i], show_page.bind(i), 204 if i == 3 else 128, 40)
 	_page = VBoxContainer.new()
 	_page.add_theme_constant_override("separation", 9)
 	v.add_child(_page)
-	var cr := UI.text(self, "Kartendaten © OpenStreetMap-Mitwirkende (ODbL), Overture Maps Foundation  ·  Höhen: Terrain Tiles (AWS Open Data)  ·  Stimme: Piper „Kerstin“ (CC0)  ·  Kein offizielles Produkt der SSB AG", 13, Color(0.52, 0.5, 0.57))
+	var cr := UI.text(self, "Kartendaten © OpenStreetMap-Mitwirkende (ODbL), Overture Maps Foundation  ·  Höhen: Terrain Tiles (AWS Open Data)  ·  Stimme: Piper „Kerstin“ (CC0), „LJSpeech“ (gemeinfrei)  ·  Kein offizielles Produkt der SSB AG", 13, Color(0.52, 0.5, 0.57))
 	cr.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	cr.offset_left = 64
 	cr.offset_top = -38
@@ -67,14 +69,14 @@ func show_page(i: int) -> void:
 	for c in _page.get_children():
 		_page.remove_child(c)
 		c.queue_free()
-	for k in 3:
+	for k in 4:
 		if k == i: UI.primary(_tabs[k])
 		else:
 			_tabs[k].remove_theme_stylebox_override("normal")
 			_tabs[k].remove_theme_stylebox_override("hover")
 			_tabs[k].remove_theme_font_override("font")
 	_map.visible = i == 0
-	[_ride, _keys, _av][i].call()
+	[_ride, _keys, _av, _stops][i].call()
 
 func _choice(par: Node, title: String, key: String, items: Array) -> void:
 	var h := HBoxContainer.new()
@@ -116,6 +118,21 @@ func _ride() -> void:
 	b.add_theme_font_size_override("font_size", 23)
 	b.grab_focus()
 	UI.button(_page, "Beenden", func() -> void: get_tree().quit(), 540, 42)
+
+## Rundgang als Fahrgast: Haltestelle waehlen
+func _stops() -> void:
+	UI.text(_page, "Haltestelle als Fahrgast erkunden – zu Fuß auf dem Bahnsteig, mit fahrenden Zügen.", 16, UI.DIM)
+	var g := GridContainer.new()
+	g.columns = 3
+	g.add_theme_constant_override("h_separation", 10)
+	g.add_theme_constant_override("v_separation", 8)
+	_page.add_child(g)
+	for i in route.east.stations.size():
+		var b := UI.button(g, route.east.stations[i].name, func() -> void: view.emit(i), 236, 42)
+		b.add_theme_font_size_override("font_size", 16)
+		if i == 0: b.grab_focus()
+	_choice(_page, "Tageszeit", "tod", ["Tag, 14:03", "Abend, 20:18", "Nacht, 22:13"])
+	_choice(_page, "Wetter", "weather", ["Klar", "Regen", "Nebel"])
 
 func _keys() -> void:
 	_note = UI.text(_page, "Taste anklicken, dann neue Taste drücken.", 16, UI.DIM)

@@ -1,34 +1,17 @@
-class_name WGP extends RefCounted
+class_name WGP extends Bau
 ## Wilhelm-Geiger-Platz: Tunnelhalle mit offenem Lichthof, rot-blauem Stahltragwerk, Treppe mit
 ## Rolltreppe, Aufzuegen und durchgehenden Roehrenleuchten. Koordinaten: u = Gleis-km (Ost), q = quer, y = ueber Schiene.
 
-const DECK := 5.75      # Unterkante Tunneldecke
-const Y0 := 0.96
 
-var h: Stations
-var w: World
-var p: TrackPath
-var o: Vector3
-var gap := 0.0
 var g0 := 7.1           # Platzhoehe am Lichthof
-var red: Material; var blue: Material; var granite: Material; var glass: Material; var tint: Material; var tube: Material; var lit: Material; var dark: Material
+var red: Material; var blue: Material; var granite: Material; var tube: Material
 
 func _init(halts: Stations, path: TrackPath, d: Dictionary, st: Dictionary) -> void:
-	h = halts
-	w = h.w
-	p = path
-	gap = d.gap
-	o = p.pos(7858.0)
+	super(halts, path, 7858.0, d.gap)
 	red = w._std(Color("c02a38"), 0.45)
 	blue = w._std(Color("2c3fa8"), 0.45)
 	granite = _granite()
-	glass = h.m.glass
-	var t := (glass as StandardMaterial3D).duplicate()
-	t.albedo_color = Color(0.45, 0.72, 0.95, 0.45)
-	tint = t
 	tube = w._std(Color("9aa0a2"), 0.35)
-	lit = w._std(Color(1, 0.93, 0.74), 0.5, 1.3)
-	dark = w._std(Color("4a4a48"), 0.9)
 	var rim: Array = d.rim
 	g0 = rim[1] - p.pos(7838.0).y
 	_walls(st)
@@ -38,27 +21,6 @@ func _init(halts: Stations, path: TrackPath, d: Dictionary, st: Dictionary) -> v
 	_rim(rim)
 	_furniture(st)
 	_light()
-
-## Seite s (+1 = Richtung Feuerbach rechts), x = Abstand von der eigenen Gleismitte
-func X(s: float, x: float) -> float: return x if s > 0.0 else gap - x
-
-func P(u: float, q: float, y: float) -> Vector3:
-	var f := p.dir(u)
-	return p.pos(u) + f.cross(Vector3.UP).normalized() * q + Vector3.UP * y - o
-
-func _put(b: MB, end := 420.0) -> MeshInstance3D:
-	var n := b.node()
-	n.position = o
-	n.visibility_range_end = end
-	w.add_child(n)
-	return n
-
-## Quader in Gleiskoordinaten
-func bx(b: MB, m: Material, u0: float, u1: float, q0: float, q1: float, y0: float, y1: float) -> void:
-	var c := []
-	for i in 8: c.append(P(u1 if i & 1 else u0, q1 if i & 2 else q0, y1 if i & 4 else y0))
-	var mid: Vector3 = (c[0] + c[7]) / 2.0
-	for f in [[0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 3, 2], [4, 5, 7, 6]]: b.quad(m, c[f[0]], c[f[1]], c[f[2]], c[f[3]], mid)
 
 func _granite() -> StandardMaterial3D:
 	var im := Image.create(128, 128, false, Image.FORMAT_RGB8)
@@ -188,24 +150,16 @@ func _steel() -> void:
 	var b := MB.new()
 	var qa := X(1.0, 6.9); var qb := X(-1.0, 6.9); var hi := g0 + 4.6
 	var us := [7843.5, 7850.5, 7857.5]
-	var beam := func(u0: float, q0: float, y0: float, u1: float, q1: float, y1: float, r: float) -> void:      # Doppel-T
-		var a := P(u0, q0, y0); var c := P(u1, q1, y1)
-		var up := Vector3.UP * r; var f := (c - a).normalized(); var sd := f.cross(Vector3.UP).normalized() * r * 0.6
-		for k in [up, -up]: b.quad(red, a + k + sd, c + k + sd, c + k - sd, a + k - sd, a)
-		for k in [0.02, -0.02]: b.quad(red, a + up + sd * k, c + up + sd * k, c - up + sd * k, a - up + sd * k, a - sd * k * 50.0)
-		for k in [sd, -sd]:
-			b.quad(red, a + up + k, c + up + k, c + up * 0.8 + k, a + up * 0.8 + k, a)
-			b.quad(red, a - up + k, c - up + k, c - up * 0.8 + k, a - up * 0.8 + k, a)
 	for u in us:
 		for q in [qa, qb]: bx(b, red, u - 0.12, u + 0.12, q - 0.12, q + 0.12, Y0, hi)
-		beam.call(u, qa, g0 + 0.55, u, qb, g0 + 0.55, 0.22)
-		beam.call(u, qa + 0.8, hi, u, qb - 0.8, hi, 0.26)
+		beam(b, red, u, qa, g0 + 0.55, u, qb, g0 + 0.55, 0.22)
+		beam(b, red, u, qa + 0.8, hi, u, qb - 0.8, hi, 0.26)
 		for q in [qa, qb]:
 			var e := -1.0 if q > 0 else 1.0
 			b.bar(red, P(u, q, hi - 1.9), P(u, q + e * 1.9, hi - 0.2), 0.08)
 	for q in [qa, qb, gap / 2.0]:
-		beam.call(us[0], q, hi, us[2], q, hi, 0.2)
-		if q != gap / 2.0: beam.call(us[0], q, g0 + 0.55, us[2], q, g0 + 0.55, 0.2)
+		beam(b, red, us[0], q, hi, us[2], q, hi, 0.2)
+		if q != gap / 2.0: beam(b, red, us[0], q, g0 + 0.55, us[2], q, g0 + 0.55, 0.2)
 	for q in [qa - 1.6, qb + 1.6]:      # blaues Fachwerk
 		b.bar(blue, P(us[0], q, hi - 0.5), P(us[2], q, hi - 0.5), 0.05)
 		b.bar(blue, P(us[0], q, hi - 1.5), P(us[2], q, hi - 1.5), 0.05)
@@ -308,3 +262,7 @@ func _light() -> void:
 			l.distance_fade_enabled = true
 			l.distance_fade_begin = 140.0
 			n.add_child(l)
+
+func zones() -> Array:
+	return [[7809.8, 7892.4, 1.85, 4.8, Y0, Y0], [7838.4, 7877.8, 4.8, 8.3, Y0, Y0], [7851.0, 7877.8, 8.3, 11.6, Y0, Y0], [7838.0, 7850.8, 8.75, 10.2, g0, Y0], [7826.0, 7838.2, -13.0, 13.0, g0, g0],
+		[7809.8, 7892.4, gap - 4.8, gap - 1.85, Y0, Y0], [7842.6, 7877.8, -11.6, gap - 4.8, Y0, Y0]]

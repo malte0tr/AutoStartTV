@@ -7,7 +7,7 @@ Fahrzeug **DT 8.4**, für Fedora Linux (x86_64). Kein offizielles Produkt der St
 
 ### Installieren
 
-    sudo dnf install ./u6-stadtbahnsimulator-1.3.0-1.x86_64.rpm
+    sudo dnf install ./u6-stadtbahnsimulator-1.4.0-1.x86_64.rpm
     u6-stadtbahnsimulator
 
 Bitte `dnf` verwenden: Das Paket ist nicht signiert, neuere Fedora-Versionen lehnen es mit `rpm -i` ab.
@@ -33,6 +33,10 @@ Das Bedienschild lässt sich auch mit der Maus schließen (*✕ Schließen*) und
 
 Alle Tasten außer 1–4, ↑/↓, Esc und den F-Tasten lassen sich im Hauptmenü unter *Tastatur* umbelegen, die Lautstärken unter *Ton und Bild* einzeln regeln.
 
+**Haltestellen ansehen** (Hauptmenü): jede der 15 Haltestellen zu Fuß erkunden, während Züge ein- und ausfahren.
+W A S D gehen, Umschalt schneller, Maustaste halten oder ←/→ umsehen, Q anderer Bahnsteig, V Blick von oben,
+N / B nächste / vorige Haltestelle, F2 Anzeigen aus, Esc Hauptmenü. Treppen, Rampen und Emporen sind teilweise begehbar.
+
 Ablauf an der Haltestelle: an der Tafel **H** halten, Türen auf der Bahnsteigseite öffnen, Fahrgastwechsel abwarten,
 Türen schließen, grünes Fahrtsignal abwarten, abfahren. Punkte gibt es für genaues Halten und
 Pünktlichkeit, Abzüge für zu hohe Geschwindigkeit, Gefahrenbremsungen, ausgelassene Halte und überfahrene Haltsignale.
@@ -54,7 +58,8 @@ Tunneltiefen, Fahrzeugmasse, Beschleunigungen, Fassaden und Aussehen des Führer
 Bei Breitwiesen, Sportpark Feuerbach und Gerlingen fehlen Bahnsteige in den Kartendaten; ihre Lage folgt den Haltepunkten.
 Fahrzeug, Innenraum, Haltestellen und das Empfangsgebäude Feuerbach sind nach Fotos frei nachgebaut; die Fotos selbst sind nicht enthalten.
 Auf den Stadtbahn-Schildern angenommen: U13 ab Pfostenwäldle (Richtung Hedelfingen), U16 ab Giebel (Richtung Fellbach) die Tarifzonen, die Zwischenziele
-(„über …“) und die genauen Farbtöne. Am Wilhelm-Geiger-Platz stammt die Lage von Treppe, Aufzügen und Dächern aus OpenStreetMap, die Maße sind geschätzt.
+(„über …“) und die genauen Farbtöne. Gleis 3 und der Bussteig in Giebel, das Wendegleis am Pfostenwäldle sowie Umrisse, Treppen und Rampen von Gerlingen,
+Löwen-Markt und Föhrich folgen OpenStreetMap; Höhen und Einzelmaße sind geschätzt. Am Wilhelm-Geiger-Platz stammt die Lage von Treppe, Aufzügen und Dächern aus OpenStreetMap, die Maße sind geschätzt.
 
 Die Ansagen folgen dem Aufbau der SSB-Ansagen (Name, Umstieg, „Bitte links aussteigen“ nur bei Ausstieg links, eigene Texte an beiden Endhaltestellen,
 am Feuerbach Bahnhof zusätzlich auf Englisch), gesprochen von
@@ -71,7 +76,7 @@ die Schlüssel stehen in `game/data/ansagen.json`.
 |---|---|
 | `geodata/` | Kartenausschnitt und Höhenkacheln |
 | `tools/` | Trassierung, Weltgenerator, Audioerzeugung, Build |
-| `game/` | Godot-4.5-Projekt (`scripts/sim.gd` Fahrdynamik, `dt8.gd` Fahrzeugmodell, `world.gd` Umgebung, `stations.gd` und `wgp.gd` Haltestellen) |
+| `game/` | Godot-4.5-Projekt (`scripts/sim.gd` Fahrdynamik, `dt8.gd` Fahrzeugmodell, `world.gd` Umgebung, `stations.gd` Haltestellen, `bau.gd` mit `gerlingen.gd` usw. die eigens nachgebauten, `walk.gd` Rundgang) |
 | `packaging/` | RPM-Spec, Startmenüeintrag, Lizenzen |
 
 `u6-stadtbahnsimulator --headless -- --selftest` fährt beide Richtungen im Zeitraffer ab und prüft Halte, Ansagen und

@@ -17,8 +17,8 @@ MX = 111320 * math.cos(math.radians(LAT0)) * 1.00112
 MY = 111206.0
 STEP = 2.5
 # Bahnsteigbereiche (Suedgleis-km): hier hoechstens 2,0 % Neigung
-FLAT = [(0, 90), (645, 745), (1310, 1530), (1780, 1875), (2170, 2260), (2790, 2880), (3280, 3380), (3640, 3740), (4182, 4276),
-        (5000, 5095), (5850, 6065), (6475, 6570), (7063, 7156), (7800, 7900), (8550, 8642)]
+FLAT = [(0, 90), (645, 745), (1310, 1530), (1780, 1875), (2170, 2260), (2790, 2880), (3280, 3380), (3640, 3740), (4182, 4292),
+        (5000, 5095), (5850, 6065), (6475, 6570), (7063, 7200), (7800, 7900), (8550, 8642)]
 NAMES = ['Gerlingen', 'Gerlingen Siedlung', 'Breitwiesen', 'Giebel', 'Salamanderweg', 'Bergheimer Hof',
          'Wolfbusch', 'Rastatter Straße', 'Weilimdorf Löwen-Markt', 'Landauer Straße', 'Feuerbach Pfostenwäldle',
          'Sportpark Feuerbach', 'Föhrich', 'Wilhelm-Geiger-Platz', 'Feuerbach Bahnhof']
