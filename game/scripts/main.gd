@@ -204,7 +204,7 @@ func _go(view: int) -> void:
 	_quality(0)
 	hud = HudTouch.new() if Touch.on else Hud.new()
 	hud.sim = sim
-	hud.show_help = opt.help
+	hud.show_help = opt.help and not (Touch.on and args.has("auto"))       # am Handy haelt die Anleitung die Uhr an
 	layer.add_child(hud)
 	hud.help_toggled.connect(_toggle_help)
 	if hud is HudTouch: _touch_hud(hud)
