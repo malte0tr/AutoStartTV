@@ -190,6 +190,10 @@ func _go(view: int) -> void:
 	cam_mode = 0
 	look = Vector2.ZERO
 	if view >= 0: _enter_view(view)
+	else:
+		_sync_me()
+		refresh(0.0)
+		_show_trains(0.0)
 
 func _dest() -> String: return "U6 Feuerbach Bf" if sim.east else "U6 Gerlingen"
 
@@ -413,7 +417,7 @@ func _process(dt: float) -> void:
 	dt = minf(dt, 0.1)
 	hud.paused = paused
 	hud.auto = auto
-	if paused: return
+	if paused or (hud is HudTouch and hud.show_help): return       # die Anleitung verdeckt am Handy die Fahrt
 	if walk:
 		_walk_step(dt)
 		return
@@ -497,6 +501,7 @@ func _lever(d: float) -> void:
 
 func _set_pause(p: bool) -> void:
 	paused = p
+	if Touch.on: OS.low_processor_usage_mode = p       # in der Pause Strom sparen
 	AudioServer.set_bus_mute(0, p)
 
 func _notification(what: int) -> void:

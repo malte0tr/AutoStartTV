@@ -134,6 +134,7 @@ func _slider(par: Node, title: String, key: String) -> void:
 func _ride() -> void:
 	if result.size() > 0:
 		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", UI.box(Color("2a2432"), 10, 14))
 		_page.add_child(p)
 		var pv := VBoxContainer.new()
 		p.add_child(pv)

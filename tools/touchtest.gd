@@ -68,7 +68,7 @@ func _initialize() -> void:
 	m.auto = false; await wait(3)
 	# --- Kurzanleitung
 	chk("Anleitung offen", m.hud._card.visible)
-	var h0: float = m.sim.handle
+	var h0: float = m.sim.handle; var t0: float = m.sim.time; await wait(5); chk("Uhr steht, solange die Anleitung offen ist", m.sim.time == t0)
 	await tap(mid("doors")); chk("Tasten darunter gesperrt", m.sim.doors_closed() and m.sim.handle == h0)
 	await gui("Verstanden", m.hud); chk("Anleitung zu", not m.hud._card.visible and not m.opt.help)
 	# --- Tueren
@@ -113,6 +113,13 @@ func _initialize() -> void:
 	await tap(mid("more")); await tap(mid("bare")); chk("Anzeigen aus", m.hud.bare and not m.hud.pad.item("camera").show)
 	await tap(mid("bare")); chk("Anzeigen an", not m.hud.bare and m.hud.pad.item("camera").show)
 	m.sim.v = 12.0; await tap(mid("horn")); await tap(mid("emergency")); chk("Gefahrenbremsung", m.sim.emergency)
+	# --- Selbstregelung der Bildqualitaet
+	m.opt.fps = 1; m._quality(0)
+	for k in 700: m._regulate(1.0 / 60.0)
+	chk("60 Bilder/s: volle Qualitaet", m._q == 0 and Engine.max_fps == 60)
+	for k in 700: m._regulate(0.05)
+	chk("20 Bilder/s: sparsamste Stufe, 30 Bilder/s", m._q == 4 and Engine.max_fps == 30 and root.scaling_3d_scale < 0.7 and m.cam.far < 1000.0)
+	m._quality(0); chk("zurueck auf Stufe 0", m._q == 0 and Engine.max_fps == 60)
 	# --- Pause
 	await down(2, z); await tap(mid("pause")); await wait(3); chk("Pause", m.paused and m.hud._pause.visible and m.hud.pad.fingers.is_empty())
 	await up(2, z); await gui("Weiter", m.hud); await wait(2); chk("Weiter", not m.paused)
