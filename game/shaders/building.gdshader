@@ -11,7 +11,11 @@ void fragment() {
 	float rough = 0.95;
 	vec3 em = vec3(0.0);
 	float nr = 1.0 - smoothstep(20.0, 70.0, dist);
+#ifdef LITE
+	if (nr > 0.01) col *= 0.975 + 0.10 * (n21(UV * 9.0) - 0.5) * nr;
+#else
 	col *= 0.95 + 0.10 * n21(UV * 9.0) * nr + 0.05 * n21(UV * 0.5);
+#endif
 	col = mix(col * 0.62, col, smoothstep(0.42, 0.46, UV.y));        // Sockel
 	if (COLOR.a > 0.05 && UV.y > 0.2) {
 		vec2 cell = vec2(2.7, 3.0);

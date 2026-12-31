@@ -79,15 +79,27 @@ func _ready() -> void:
 	tailmat = mat("tail").duplicate()
 	tailmat.emission_enabled = true
 	tailmat.emission = Color(1, 0.05, 0.02)
-	_body()
-	_front()
+	add_child(_shared("body", _body))
+	_leaves()
+	add_child(_shared("front", _front))
+	_lights()
 	_bogies()
 	if fancy: _interior()
 	_labels()
 
+static var _meshes := {}       # einmal gebaute Netze, von allen Wagen genutzt
+
+static func _shared(key: String, build: Callable) -> MeshInstance3D:
+	if not _meshes.has(key):
+		var b := MB.new()
+		build.call(b)
+		_meshes[key] = b.mesh()
+	var n := MeshInstance3D.new()
+	n.mesh = _meshes[key]
+	return n
+
 # ---------------------------------------------------------------- Kasten
-func _body() -> void:
-	var b := MB.new()
+func _body(b: MB) -> void:
 	var y := mat("yellow"); var k := mat("black"); var gl := mat("glass")
 	var wall := [[-HALF + 1.3, -7.55], [-7.55, -6.75], [-6.75, DOORS[0] - DW], [DOORS[0] + DW, -2.0], [-2.0, -0.1], [-0.1, 1.8], [1.8, DOORS[1] - DW], [DOORS[1] + DW, 6.95], [6.95, HALF - 0.12]]
 	for sx in [-1.0, 1.0]:
@@ -162,42 +174,44 @@ func _body() -> void:
 	b.bar(mat("black"), Vector3(-0.8, 4.97, pz), Vector3(0.8, 4.97, pz), 0.02)
 	b.bar(mat("black"), Vector3(-0.8, 4.97, pz + 0.25), Vector3(0.8, 4.97, pz + 0.25), 0.02)
 	b.bar(mat("steel"), Vector3(-0.31, py + 0.72, pz - 0.75), Vector3(0.31, py + 0.72, pz - 0.75), 0.03)
-	add_child(b.node())
-	# Tuerblaetter
-	for sx in [-1.0, 1.0]:
-		for dz in DOORS:
-			for e in [-1.0, 1.0]:
-				var d := MB.new()
-				var zi := 0.015; var zo := DW
-				var f := func(m: Material, a0: float, a1: float, y0: float, y1: float) -> void:
-					for off in [0.0, -0.045]: d.quad(m, Vector3(off * sx, y0, a0 * e), Vector3(off * sx, y0, a1 * e), Vector3(off * sx, y1, a1 * e), Vector3(off * sx, y1, a0 * e), Vector3((off * 2 + 0.045 if off < 0 else -1.0) * sx, (y0 + y1) / 2, 0.3 * e))
-				f.call(mat("rubber"), 0.0, zi + 0.02, FL - 0.02, 3.02)
-				var zm := (zi + 0.02 + zo) / 2.0; var ym := 2.12
-				var hw := (zo - zi - 0.02) / 2.0; var y0 := FL - 0.02; var y1 := 3.02
-				var oval := func(t: float, r: float) -> Vector2:      # hohes Oval 0,40 x 1,50 m
-					return Vector2(zm + cos(t) * 0.20 * r, ym + signf(sin(t)) * pow(absf(sin(t)), 0.8) * (0.75 + 0.20 * (r - 1.0)))
-				var edge := func(t: float) -> Vector2:
-					var cs := cos(t); var sn := sin(t)
-					var k1 := hw / maxf(absf(cs), 0.0001); var k2 := (y1 - ym if sn > 0 else ym - y0) / maxf(absf(sn), 0.0001)
-					return Vector2(zm + cs * minf(k1, k2), ym + sn * minf(k1, k2))
-				var ts := []
-				for i in 28: ts.append(TAU * i / 28.0)
-				for cy in [y0, y1]:
-					for cz in [-hw, hw]: ts.append(fposmod(atan2(cy - ym, cz), TAU))
-				ts.sort()
-				for off in [0.0, -0.045]:
-					var P3 := func(v: Vector2, o := 0.0) -> Vector3: return Vector3((off + (o if off == 0.0 else -o)) * sx, v.y, v.x * e)
-					var ins := Vector3((-1.0 if off == 0.0 else 1.0) * sx, ym, zm * e)
-					for i in ts.size():
-						var t0: float = ts[i]; var t1: float = ts[(i + 1) % ts.size()]
-						if absf(t1 - t0) < 0.0005: continue
-						d.quad(mat("yellow"), P3.call(edge.call(t0)), P3.call(edge.call(t1)), P3.call(oval.call(t1, 1.0)), P3.call(oval.call(t0, 1.0)), ins)
-						d.quad(mat("black"), P3.call(oval.call(t0, 1.16), 0.003), P3.call(oval.call(t1, 1.16), 0.003), P3.call(oval.call(t1, 0.98), 0.003), P3.call(oval.call(t0, 0.98), 0.003), ins)
-						if off == 0.0: d.quad(mat("glass"), Vector3(-0.02 * sx, ym, zm * e), P3.call(oval.call(t0, 1.0), -0.02), P3.call(oval.call(t1, 1.0), -0.02), Vector3(-0.02 * sx, ym, zm * e), ins)
-				var n := d.node()
+
+## Tuerblaetter: je Seite und Richtung ein Netz
+func _leaves() -> void:
+	for sx: float in [-1.0, 1.0]:
+		for dz: float in DOORS:
+			for e: float in [-1.0, 1.0]:
+				var n := _shared("leaf%d%d" % [int(sx), int(e)], _leaf.bind(sx, e))
 				n.position = Vector3((W - 0.01) * sx, 0, dz)
 				add_child(n)
 				leaves.append([n, sx, e, dz])
+
+func _leaf(d: MB, sx: float, e: float) -> void:
+	var zi := 0.015; var zo := DW
+	var f := func(m: Material, a0: float, a1: float, y0: float, y1: float) -> void:
+		for off in [0.0, -0.045]: d.quad(m, Vector3(off * sx, y0, a0 * e), Vector3(off * sx, y0, a1 * e), Vector3(off * sx, y1, a1 * e), Vector3(off * sx, y1, a0 * e), Vector3((off * 2 + 0.045 if off < 0 else -1.0) * sx, (y0 + y1) / 2, 0.3 * e))
+	f.call(mat("rubber"), 0.0, zi + 0.02, FL - 0.02, 3.02)
+	var zm := (zi + 0.02 + zo) / 2.0; var ym := 2.12
+	var hw := (zo - zi - 0.02) / 2.0; var y0 := FL - 0.02; var y1 := 3.02
+	var oval := func(t: float, r: float) -> Vector2:      # hohes Oval 0,40 x 1,50 m
+		return Vector2(zm + cos(t) * 0.20 * r, ym + signf(sin(t)) * pow(absf(sin(t)), 0.8) * (0.75 + 0.20 * (r - 1.0)))
+	var edge := func(t: float) -> Vector2:
+		var cs := cos(t); var sn := sin(t)
+		var k1 := hw / maxf(absf(cs), 0.0001); var k2 := (y1 - ym if sn > 0 else ym - y0) / maxf(absf(sn), 0.0001)
+		return Vector2(zm + cs * minf(k1, k2), ym + sn * minf(k1, k2))
+	var ts := []
+	for i in 28: ts.append(TAU * i / 28.0)
+	for cy in [y0, y1]:
+		for cz in [-hw, hw]: ts.append(fposmod(atan2(cy - ym, cz), TAU))
+	ts.sort()
+	for off in [0.0, -0.045]:
+		var P3 := func(v: Vector2, o := 0.0) -> Vector3: return Vector3((off + (o if off == 0.0 else -o)) * sx, v.y, v.x * e)
+		var ins := Vector3((-1.0 if off == 0.0 else 1.0) * sx, ym, zm * e)
+		for i in ts.size():
+			var t0: float = ts[i]; var t1: float = ts[(i + 1) % ts.size()]
+			if absf(t1 - t0) < 0.0005: continue
+			d.quad(mat("yellow"), P3.call(edge.call(t0)), P3.call(edge.call(t1)), P3.call(oval.call(t1, 1.0)), P3.call(oval.call(t0, 1.0)), ins)
+			d.quad(mat("black"), P3.call(oval.call(t0, 1.16), 0.003), P3.call(oval.call(t1, 1.16), 0.003), P3.call(oval.call(t1, 0.98), 0.003), P3.call(oval.call(t0, 0.98), 0.003), ins)
+			if off == 0.0: d.quad(mat("glass"), Vector3(-0.02 * sx, ym, zm * e), P3.call(oval.call(t0, 1.0), -0.02), P3.call(oval.call(t1, 1.0), -0.02), Vector3(-0.02 * sx, ym, zm * e), ins)
 
 func set_door(sx: float, t: float) -> void:
 	for l in leaves:
@@ -210,8 +224,7 @@ func set_door(sx: float, t: float) -> void:
 ## Stirnprofil: [Hoehe, Tiefe hinter Bug, halbe Breite]
 const NOSE := [[0.30, 0.26, 0.98], [0.62, 0.05, 1.08], [1.05, 0.0, 1.12], [1.62, 0.06, 1.13], [2.88, 0.52, 1.10], [3.18, 0.66, 1.06], [3.46, 0.95, 0.95]]
 
-func _front() -> void:
-	var b := MB.new()
+func _front(b: MB) -> void:
 	var c := Vector3(0, 2, -HALF + 3.0)
 	var zb := -HALF + 1.3
 	for i in NOSE.size() - 1:
@@ -254,13 +267,21 @@ func _front() -> void:
 			var o := Vector3(sx * 0.84, 1.03, -HALF - 0.010)
 			b.quad(mat("lens"), o, o + Vector3(cos(t0) * 0.19, sin(t0) * 0.115, 0), o + Vector3(cos(t1) * 0.19, sin(t1) * 0.115, 0), o, Vector3(0, 1, 0))
 	b.box(mat("skirt"), Vector3(-0.9, 0.16, -HALF + 0.35), Vector3(0.9, 0.34, -HALF + 0.42))      # Bahnraeumer
-	add_child(b.node())
-	var hl := MB.new()
+
+## Leuchten: gemeinsames Netz, eigene Werkstoffe je Wagen
+func _lamps(hl: MB) -> void:
 	for sx in [-1.0, 1.0]:
 		hl.cyl(headmat, Vector3(sx * 0.77, 1.03, -HALF + 0.1), Vector3(sx * 0.77, 1.03, -HALF - 0.02), 0.078, 18)
 		hl.cyl(tailmat, Vector3(sx * 0.935, 1.03, -HALF + 0.1), Vector3(sx * 0.935, 1.03, -HALF - 0.018), 0.052)
 		hl.cyl(tailmat, Vector3(sx * 0.86, 0.50, -HALF + 0.3), Vector3(sx * 0.86, 0.50, -HALF + 0.08), 0.045)
-	add_child(hl.node())
+
+func _lights() -> void:
+	headmat.set_meta("dyn", true)
+	tailmat.set_meta("dyn", true)
+	var n := _shared("lamps", _lamps)
+	n.set_surface_override_material(0, headmat)
+	n.set_surface_override_material(1, tailmat)
+	add_child(n)
 	for sx in [-0.78, 0.78]:
 		var sp := SpotLight3D.new()
 		sp.position = Vector3(sx, 1.15, -HALF - 0.1)
@@ -299,9 +320,8 @@ func _labels() -> void:
 	f.position.y = 3.03
 	dest.append(f)
 	for sx in [-1.0, 1.0]: dest.append(mk.call(Vector3(sx * (W + 0.022), 3.13, 0.9), sx * PI / 2, 46, am))
-	var db := MB.new()
-	for sx in [-1.0, 1.0]: db.box(mat("black"), Vector3(minf(sx * W, sx * (W + 0.018)), 3.03, 0.28), Vector3(maxf(sx * W, sx * (W + 0.018)), 3.23, 1.52))
-	add_child(db.node())
+	add_child(_shared("zielkasten", func(b: MB) -> void:
+		for sx in [-1.0, 1.0]: b.box(mat("black"), Vector3(minf(sx * W, sx * (W + 0.018)), 3.03, 0.28), Vector3(maxf(sx * W, sx * (W + 0.018)), 3.23, 1.52))))
 	var nr: Label3D = mk.call(Vector3(0.84, 1.36, -HALF + 0.028), PI, 56, Color(0.12, 0.12, 0.12), number)
 	nr.pixel_size = 0.0018
 	var lo: Label3D = mk.call(Vector3(0, 1.28, -HALF + 0.018), PI, 88, Color(0.97, 0.97, 0.95), "SSB")
@@ -315,31 +335,32 @@ func set_dest(t: String) -> void:
 
 # ---------------------------------------------------------------- Fahrwerk
 func _bogies() -> void:
-	for bz in BOGIES:
-		var b := MB.new()
-		for sx in [-0.95, 0.95]: b.box(mat("skirt"), Vector3(sx - 0.08, 0.32, -1.3), Vector3(sx + 0.08, 0.6, 1.3))
-		b.box(mat("skirt"), Vector3(-0.9, 0.35, -0.3), Vector3(0.9, 0.7, 0.3))
-		for sx in [-0.72, 0.72]: b.box(mat("rubber"), Vector3(sx - 0.06, 0.08, -0.55), Vector3(sx + 0.06, 0.2, 0.55))   # Magnetschienenbremse
-		var n := b.node()
+	for bz: float in BOGIES:
+		var n := _shared("bogie", _bogie)
 		n.position.z = bz
 		add_child(n)
-		for wz in [-0.9, 0.9]:
-			var w := MB.new()
-			for sx in [-1.0, 1.0]:
-				w.cyl(mat("steel"), Vector3(sx * 0.65, 0, 0), Vector3(sx * 0.79, 0, 0), 0.37, 20)
-				w.box(mat("skirt"), Vector3(sx * 0.72 - 0.075, -0.2, -0.04), Vector3(sx * 0.72 + 0.075, 0.2, 0.04))
-			w.cyl(mat("skirt"), Vector3(-0.7, 0, 0), Vector3(0.7, 0, 0), 0.08, 8)
-			var wn := w.node()
+		for wz: float in [-0.9, 0.9]:
+			var wn := _shared("wheel", _wheel)
 			wn.position = Vector3(0, 0.37, bz + wz)
 			add_child(wn)
 			wheels.append(wn)
+
+func _bogie(b: MB) -> void:
+	for sx in [-0.95, 0.95]: b.box(mat("skirt"), Vector3(sx - 0.08, 0.32, -1.3), Vector3(sx + 0.08, 0.6, 1.3))
+	b.box(mat("skirt"), Vector3(-0.9, 0.35, -0.3), Vector3(0.9, 0.7, 0.3))
+	for sx in [-0.72, 0.72]: b.box(mat("rubber"), Vector3(sx - 0.06, 0.08, -0.55), Vector3(sx + 0.06, 0.2, 0.55))   # Magnetschienenbremse
+
+func _wheel(w: MB) -> void:
+	for sx in [-1.0, 1.0]:
+		w.cyl(mat("steel"), Vector3(sx * 0.65, 0, 0), Vector3(sx * 0.79, 0, 0), 0.37, 20)
+		w.box(mat("skirt"), Vector3(sx * 0.72 - 0.075, -0.2, -0.04), Vector3(sx * 0.72 + 0.075, 0.2, 0.04))
+	w.cyl(mat("skirt"), Vector3(-0.7, 0, 0), Vector3(0.7, 0, 0), 0.08, 8)
 
 func roll(ds: float) -> void:
 	for w in wheels: w.rotate_x(-ds / 0.37)
 
 # ---------------------------------------------------------------- Innenraum + Fuehrerstand
-func _interior() -> void:
-	var b := MB.new()
+func _fitting(b: MB) -> void:
 	var zc := -7.15       # Fuehrerstandsrueckwand
 	b.quad(mat("floor"), Vector3(-W + 0.05, FL, -HALF + 0.6), Vector3(W - 0.05, FL, -HALF + 0.6), Vector3(W - 0.05, FL, HALF - 0.15), Vector3(-W + 0.05, FL, HALF - 0.15), Vector3(0, 0, 0))
 	b.quad(mat("white"), Vector3(-W + 0.05, 3.2, zc), Vector3(W - 0.05, 3.2, zc), Vector3(W - 0.05, 3.2, HALF - 0.15), Vector3(-W + 0.05, 3.2, HALF - 0.15), Vector3(0, 9, 0))
@@ -411,7 +432,10 @@ func _interior() -> void:
 	b.quad(mat("seat2"), Vector3(-0.44, 1.685, zd + 0.24), Vector3(-0.14, 1.685, zd + 0.24), Vector3(-0.14, 1.652, zd + 0.45), Vector3(-0.44, 1.652, zd + 0.45), Vector3(0, 0, 0))      # Fahrplanblatt
 	b.box(mat("seat"), Vector3(-0.27, 1.45, zc + -0.75), Vector3(0.27, 1.53, zc - 0.28))
 	b.box(mat("seat"), Vector3(-0.25, 1.5, zc - 0.3), Vector3(0.25, 2.15, zc - 0.2))
-	add_child(b.node())
+
+func _interior() -> void:
+	add_child(_shared("innen", _fitting))
+	var zd := -HALF + 0.42
 	for z in [-4.5, 0.0, 4.5]:
 		var o := OmniLight3D.new()
 		o.position = Vector3(0, 2.75, z)

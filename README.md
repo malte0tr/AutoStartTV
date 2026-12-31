@@ -3,18 +3,41 @@
 ## U6 Stadtbahnsimulator
 
 Fahrsimulator für die Stuttgarter Stadtbahnlinie **U6 zwischen Gerlingen und Feuerbach Bahnhof** mit dem
-Fahrzeug **DT 8.4**, für Fedora Linux (x86_64). Kein offizielles Produkt der Stuttgarter Straßenbahnen AG.
+Fahrzeug **DT 8.4**, für Fedora Linux (x86_64) und Android-Handys und -Tablets. Kein offizielles Produkt der Stuttgarter Straßenbahnen AG.
 
-### Installieren
+### Installieren auf Fedora
 
-    sudo dnf install ./u6-stadtbahnsimulator-1.5.0-1.x86_64.rpm
+    sudo dnf install ./u6-stadtbahnsimulator-*.x86_64.rpm
     u6-stadtbahnsimulator
 
 Bitte `dnf` verwenden: Das Paket ist nicht signiert, neuere Fedora-Versionen lehnen es mit `rpm -i` ab.
 Danach liegt das Spiel auch im Anwendungsmenü. Entfernen: `sudo dnf remove u6-stadtbahnsimulator`.
 Nötig ist eine Grafikkarte mit OpenGL 3.3. Läuft es ruckelig: im Hauptmenü *Grafik → Niedrig*.
 
-### Bedienung
+### Installieren auf Android
+
+1. `u6-stadtbahn-….apk` auf das Gerät laden und in *Dateien* oder in den Downloads antippen.
+2. Android fragt nach der Erlaubnis, aus dieser Quelle Apps zu installieren: *Einstellungen → Aus dieser Quelle zulassen*, dann *Installieren*.
+   Play Protect warnt, weil die App nicht aus dem Play Store kommt.
+
+Nötig sind Android 7.0 oder neuer und OpenGL ES 3.0. Die App verlangt keine Berechtigungen und öffnet keine Netzwerkverbindung.
+Auf iPhone und iPad läuft eine APK nicht. Ruckelt es: *Einstellungen → Grafik → Niedrig*; Bildschärfe und Sichtweite senkt das Spiel bei Bedarf auch selbst.
+
+**Fahren mit dem Finger** (Querformat)
+
+| Bedienung | Funktion |
+|---|---|
+| Hebel rechts ziehen | nach oben fahren, Mitte rollen, nach unten bremsen; kurz antippen = eine Raste (10 %) |
+| *Türen* | auf der Bahnsteigseite öffnen und schließen; leuchtet gelb, wenn sie an der Reihe ist |
+| *Glocke*, *Horn*, *GEFAHR* | Signale, Gefahrenbremsung |
+| Wischen auf freier Fläche | umsehen; zwei Finger = Zoom, doppelt tippen = geradeaus |
+| Tasten oben rechts | Kamera, weitere Tasten (Ansagen, Licht, Autopilot, Türen links/rechts, Anzeigen aus), Pause |
+| Zurück-Geste | Pause; im Hauptmenü App verlassen |
+
+Im Rundgang *Haltestellen* geht es links mit dem Joystick (weit ziehen = schneller), rechts wischend zum Umsehen.
+Der Hebel lässt sich unter *Einstellungen* auf die linke Seite legen.
+
+### Bedienung am PC
 
 | Taste | Funktion |
 |---|---|
@@ -76,15 +99,20 @@ die Schlüssel stehen in `game/data/ansagen.json`.
 ### Selbst bauen
 
     sudo dnf install python3 curl unzip rpm-build
-    tools/build.sh            # Ergebnis: dist/*.rpm
+    tools/build.sh            # Welt, Tests, RPM: dist/*.rpm
+    tools/build.sh apk        # danach die Android-Fassung: dist/*.apk (Java 17+, Android-SDK in ANDROID_HOME)
+
+Die APK wird mit einem eigenen Schlüssel signiert, der nicht im Repository liegt. Ein Update lässt sich nur über eine
+vorhandene Installation legen, wenn es denselben Schlüssel trägt (Ablage und Umgebungsvariablen: siehe `tools/build.sh`).
+Am PC zeigt `godot --path game -- --touch` die Touch-Fassung, die Maus ersetzt dabei den Finger.
 
 | Pfad | Inhalt |
 |---|---|
 | `geodata/` | Kartenausschnitt und Höhenkacheln |
 | `tools/` | Trassierung, Weltgenerator, Audioerzeugung, Build |
-| `game/` | Godot-4.5-Projekt (`scripts/sim.gd` Fahrdynamik, `traffic.gd` Zugbetrieb und Wenden, `dt8.gd` Fahrzeugmodell, `world.gd` Umgebung, `stations.gd` Haltestellen, `bau.gd` mit `gerlingen.gd` usw. die eigens nachgebauten, `walk.gd` Rundgang) |
+| `game/` | Godot-4.5-Projekt (`scripts/sim.gd` Fahrdynamik, `traffic.gd` Zugbetrieb und Wenden, `dt8.gd` Fahrzeugmodell, `world.gd` Umgebung, `stations.gd` Haltestellen, `bau.gd` mit `gerlingen.gd` usw. die eigens nachgebauten, `walk.gd` Rundgang, `touch.gd`, `pad.gd` und `*_touch.gd` Bedienung auf Handy und Tablet) |
 | `packaging/` | RPM-Spec, Startmenüeintrag, Lizenzen |
 
 `u6-stadtbahnsimulator --headless -- --selftest` fährt beide Richtungen im Zeitraffer ab und prüft Halte, Ansagen und
-Schutzfunktionen. Das Spiel öffnet keine Netzwerkverbindungen und startet keine anderen Programme.
+Schutzfunktionen; `tools/keytest.gd` und `tools/touchtest.gd` prüfen Tastatur und Fingerbedienung. Das Spiel öffnet keine Netzwerkverbindungen und startet keine anderen Programme.
 Lizenzen: [packaging/LIZENZEN.md](packaging/LIZENZEN.md).

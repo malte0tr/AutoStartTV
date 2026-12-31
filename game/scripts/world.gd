@@ -2,7 +2,8 @@ class_name World extends Node3D
 ## Statische Welt aus den Geodaten, Licht, Wetter, Signale, Fahrgaeste, Autos.
 
 var route: Dictionary
-var detail := 1.0             # Sichtweitenfaktor (Grafik: niedrig = 0,6)
+var detail := 1.0             # Sichtweitenfaktor: Hoch 1, Mittel 0,6 (ohne Schatten), Niedrig 0,4
+var far := 3000.0             # Sichtweite der Kamera; darunter blendet Dunst zum Horizont hin aus
 var sim: Sim
 var env: Environment
 var sun: DirectionalLight3D
@@ -31,14 +32,13 @@ const SKY := {"tag": [Color("3f77b8"), Color("b9cbd8"), 1.05, 0.5, Vector3(-46, 
 	"nacht": [Color("05070f"), Color("1c2336"), 0.07, 0.34, Vector3(-50, -60, 0), Color(0.6, 0.7, 1), 1.0]}
 
 func build(p_route: Dictionary, p_sim: Sim, tod: String, weather: String) -> void:
+	for t in steps(p_route, p_sim, tod, weather): t.call()
+
+## Aufbau in einzelnen Schritten fuer den Ladebalken
+func steps(p_route: Dictionary, p_sim: Sim, tod: String, weather: String) -> Array[Callable]:
 	route = p_route
 	sim = p_sim
-	_environment(tod, weather)
-	_static()
-	_instances()
-	_halts()
-	_cars()
-	set_sim(p_sim)
+	return [_environment.bind(tod, weather), _static, _trees, _instances, _halts.bind("east"), _halts.bind("west"), _cars, set_sim.bind(p_sim)]
 
 ## Nach dem Wenden: neuer Fahrweg
 func set_sim(p_sim: Sim) -> void:
@@ -83,6 +83,7 @@ func _environment(tod: String, weather: String) -> void:
 	env.fog_sky_affect = 0.0 if weather != "nebel" else 1.0
 	env.fog_density = {"klar": 0.00035, "regen": 0.0016, "nebel": 0.009}[weather]
 	fog_on = weather == "nebel"
+	if far < 2900.0: haze(far)
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -118,6 +119,16 @@ func _environment(tod: String, weather: String) -> void:
 		rain.mesh = q
 		add_child(rain)
 
+## Verkuerzte Sichtweite im Dunst verschwinden lassen
+func haze(end: float) -> void:
+	if env.fog_density >= 0.0009 and env.fog_mode == Environment.FOG_MODE_EXPONENTIAL: env.fog_density = maxf(env.fog_density, 3.0 / end)
+	else:
+		env.fog_mode = Environment.FOG_MODE_DEPTH
+		env.fog_density = 1.0
+		env.fog_depth_begin = end * 0.25
+		env.fog_depth_end = end * 0.96
+		env.fog_depth_curve = 1.3
+
 func update(dt: float, cam: Vector3, tunnel: bool) -> void:
 	_t += dt
 	halts.tick(sim.time)
@@ -136,9 +147,24 @@ func update(dt: float, cam: Vector3, tunnel: bool) -> void:
 	_move_cars(dt, cam)
 
 # ---------------------------------------------------------------- Netze
+static var _lite := {}
+## Auf dem Handy die sparsame Fassung (#ifdef LITE)
+static func shader(n: String) -> Shader:
+	var s: Shader = load("res://shaders/%s.gdshader" % n)
+	if not Touch.on: return s
+	if not _lite.has(n):
+		var q := Shader.new()
+		q.code = _with_lite(s.code)
+		_lite[n] = q
+	return _lite[n]
+
+static func _with_lite(c: String) -> String:
+	var i := c.find(";") + 1
+	return c.left(i) + "\n#define LITE\n" + c.substr(i).replace("#include \"noise", "#include \"res://shaders/noise")
+
 func _shader(n: String, p := {}) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/%s.gdshader" % n)
+	m.shader = shader(n)
 	for k in p: m.set_shader_parameter(k, p[k])
 	return m
 
@@ -155,7 +181,7 @@ func _static() -> void:
 				ms[n] = _shader("ground", {"map": load("res://ground/g_%s.png" % n.trim_prefix("ground_")), "night": night, "wet": wet})
 			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 		c.material_override = ms[n]
-		c.visibility_range_end = {"rail": 700.0, "wire": 260.0, "metal": 350.0, "platform": 900.0}.get(n, 2600.0)
+		c.visibility_range_end = {"rail": 700.0 * minf(detail * 1.2, 1.0), "wire": 260.0, "metal": 350.0, "platform": 900.0}.get(n, 2600.0)
 		if n in ["rail", "wire", "metal"]: c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if n == "tunnel": c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 
@@ -270,19 +296,25 @@ func _grass() -> ArrayMesh:
 	r.surface_set_material(0, _shader("leaf", {"tex": load("res://tex/grass.png"), "sway": 0.12}))
 	return r
 
-func _instances() -> void:
-	var f := FileAccess.open("res://world/inst.dat", FileAccess.READ)
-	var d: Dictionary = f.get_var()
-	var rd := func(k: String) -> Array:
-		var a: PackedFloat32Array = d[k]
-		var r := []
-		for i in range(0, a.size(), 5): r.append(Transform3D(Basis(Vector3.UP, a[i + 4]).scaled(Vector3.ONE * a[i + 3]), Vector3(a[i], a[i + 1], a[i + 2])))
-		return r
+var _inst := {}
+func _placed(k: String) -> Array:
+	var a: PackedFloat32Array = _inst[k]
+	var r := []
+	for i in range(0, a.size(), 5): r.append(Transform3D(Basis(Vector3.UP, a[i + 4]).scaled(Vector3.ONE * a[i + 3]), Vector3(a[i], a[i + 1], a[i + 2])))
+	return r
+
+func _trees() -> void:
+	_inst = FileAccess.open("res://world/inst.dat", FileAccess.READ).get_var()
+	var near: float = 80.0 if detail < 0.5 else 130.0 if Touch.on and detail < 1.0 else 240.0       # ab hier die einfache Krone
 	for k in [["tree_a", false], ["tree_b", true]]:
-		var l: Array = rd.call(k[0])
-		_chunks(_tree(k[1]), l, 240.0, true)
-		_chunks(_tree(k[1], true), l, 950.0, false, 240.0)
-	if detail >= 1.0: _chunks(_grass(), rd.call("grass"), 95.0)
+		var l := _placed(k[0])
+		_chunks(_tree(k[1]), l, near, true)
+		_chunks(_tree(k[1], true), l, 950.0, false, near)
+	if detail >= 1.0: _chunks(_grass(), _placed("grass"), 95.0)
+
+func _instances() -> void:
+	var d := _inst
+	var rd := _placed
 	var sl := BoxMesh.new()
 	sl.size = Vector3(2.4, 0.12, 0.25)
 	sl.material = _std(Color(0.37, 0.315, 0.265), 0.95)
@@ -402,26 +434,25 @@ func _signs() -> void:
 		n.add_child(m.node())
 		_label(Transform3D(Basis.IDENTITY, Vector3(0, 1.97, 0.012)), "H", 96, 0.004, Color.WHITE, n)
 
-## Bahnsteigausstattung beider Richtungen, einmal je Spielstart
-func _halts() -> void:
-	# Bahnsteigausstattung fuer beide Richtungen
-	halts = Stations.new(self)
-	if route.has("landmark"): halts.bahnhof(route.landmark)
-	for dn in ["east", "west"]:
-		var p := TrackPath.new(route[dn])
-		halts.build(dn, p, route[dn].stations, route[dn].tunnel)
-		for st in route[dn].stations:
-			var sg := 1.0 if st.side == "r" else -1.0
-			if night > 0.2 and st.roof:       # Bahnsteiglicht im Freien
-				for k in 4:
-					var o := OmniLight3D.new()
-					o.omni_range = 15.0
-					o.light_energy = 1.3 * night
-					o.light_color = Color(1, 0.93, 0.8)
-					o.distance_fade_enabled = true
-					o.distance_fade_begin = 130.0
-					o.transform = p.xf(lerpf(st.a + 6, st.b - 6, k / 3.0), sg * 2.8, 4.8)
-					add_child(o)
+## Bahnsteigausstattung einer Richtung, einmal je Spielstart
+func _halts(dn: String) -> void:
+	if halts == null:
+		halts = Stations.new(self)
+		if route.has("landmark"): halts.bahnhof(route.landmark)
+	var p := TrackPath.new(route[dn])
+	halts.build(dn, p, route[dn].stations, route[dn].tunnel)
+	for st in route[dn].stations:
+		var sg := 1.0 if st.side == "r" else -1.0
+		if night > 0.2 and st.roof:       # Bahnsteiglicht im Freien
+			for k in 4:
+				var o := OmniLight3D.new()
+				o.omni_range = 15.0
+				o.light_energy = 1.3 * night
+				o.light_color = Color(1, 0.93, 0.8)
+				o.distance_fade_enabled = true
+				o.distance_fade_begin = 130.0
+				o.transform = p.xf(lerpf(st.a + 6, st.b - 6, k / 3.0), sg * 2.8, 4.8)
+				add_child(o)
 
 # ---------------------------------------------------------------- Fahrgaeste
 var _pmesh: ArrayMesh
@@ -553,6 +584,14 @@ func board(dt: float, i: int, doors: Array, open: bool, outn: int) -> void:
 			if absf(e.u - e.tu) < 0.05 and absf(e.q - e.tq) < 0.05: e.state = 3
 		_place(c.mm, k, e, sim.path, c.o)
 
+## Abstand zur naechsten wartenden Person, hoechstens cap
+func gap(i: int, at: Vector3, cap: float) -> float:
+	var r := cap
+	if people.has(i):
+		for e in people[i].l:
+			if e.on: r = minf(r, at.distance_to(sim.path.xf(e.u, e.q, 0.96).origin))
+	return r
+
 ## Neue Fahrgaeste, nachdem ein Zug abgefahren ist (Rundgang)
 func refill(i: int) -> void:
 	if not people.has(i): return
@@ -605,34 +644,76 @@ func _cars() -> void:
 	mm.instance_count = carlist.size()
 	mm.custom_aabb = AABB(Vector3(-6000, -100, -4000), Vector3(12000, 800, 8000))
 	var pal := [Color("e8e8e6"), Color("1b1d20"), Color("8c9196"), Color("51585e"), Color("7d1a1a"), Color("22406e"), Color("c9ccce"), Color("3c4a3c")]
-	for i in carlist.size(): mm.set_instance_color(i, pal[rg.randi() % pal.size()])
+	for i in carlist.size(): _paint.append(pal[rg.randi() % pal.size()])
+	mm.visible_instance_count = 0
+	_slot.resize(carlist.size())
+	_slot.fill(-1)
 	cars = MultiMeshInstance3D.new()
 	cars.multimesh = mm
 	add_child(cars)
 
+## Nahe Autos in jedem Bild, ferne reihum (je Bild ein Zehntel); gezeichnet werden nur Autos in Sichtweite
+const SLICES := 10
+var _slice := 0
+var _acc := PackedFloat32Array()
+var _near := {}
+var _slot := PackedInt32Array()      # Auto -> Platz im MultiMesh, -1 = ausser Sicht
+var _who := PackedInt32Array()       # Platz -> Auto
+var _paint: Array[Color] = []
+
 func _move_cars(dt: float, cam: Vector3) -> void:
-	for i in carlist.size():
-		var c: Dictionary = carlist[i]
-		var w: Dictionary = ways[c.w]
-		var target: float = c.v
-		for x in w.x:       # Bahnuebergang: warten, solange ein Zug naht
-			var dd: float = (x[0] - c.u) * c.d
-			if dd > 4.0 and dd < 22.0:
-				var block := false
-				for o in others: block = block or (x[1] > o[0] and x[1] < o[1])
-				if block: target = 0.0 if dd < 13.0 else 3.0
-		c.c = move_toward(c.c, target, dt * (6.0 if target < c.c else 2.0))
-		c.u += c.c * c.d * dt
-		if c.u > w.l - 0.5: c.u = w.l - 0.5; c.d = -1.0
-		elif c.u < 0.5: c.u = 0.5; c.d = 1.0
-		var ls: PackedFloat32Array = w.s
-		var k := clampi(ls.bsearch(c.u) - 1, 0, ls.size() - 2)
-		var a: Vector3 = w.p[k]; var b: Vector3 = w.p[k + 1]
-		var p := a.lerp(b, (c.u - ls[k]) / maxf(ls[k + 1] - ls[k], 0.01))
-		if p.distance_squared_to(cam) > 640000.0 and _t > 1.0: continue
-		var f: Vector3 = (b - a).normalized() * c.d
-		if f.length_squared() < 0.5: continue
-		var r := f.cross(Vector3.UP).normalized()
-		cars.multimesh.set_instance_transform(i, Transform3D(Basis(r, r.cross(f), -f), p + r * (w.w * 0.25) + Vector3.UP * 0.03))
+	if _acc.is_empty():
+		_acc.resize(SLICES)
+		for i in carlist.size(): _car(i, dt, cam)
+	for i in SLICES: _acc[i] += dt
+	for i in _near.keys(): _car(i, dt, cam)
+	_slice = (_slice + 1) % SLICES
+	for i in range(_slice, carlist.size(), SLICES):
+		if not _near.has(i): _car(i, _acc[_slice], cam)
+	_acc[_slice] = 0.0
+
+func _car(i: int, dt: float, cam: Vector3) -> void:
+	var c: Dictionary = carlist[i]
+	var w: Dictionary = ways[c.w]
+	var target: float = c.v
+	for x in w.x:       # Bahnuebergang: warten, solange ein Zug naht
+		var dd: float = (x[0] - c.u) * c.d
+		if dd > 4.0 and dd < 22.0:
+			var block := false
+			for o in others: block = block or (x[1] > o[0] and x[1] < o[1])
+			if block: target = 0.0 if dd < 13.0 else 3.0
+	c.c = move_toward(c.c, target, dt * (6.0 if target < c.c else 2.0))
+	c.u += c.c * c.d * dt
+	if c.u > w.l - 0.5: c.u = w.l - 0.5; c.d = -1.0
+	elif c.u < 0.5: c.u = 0.5; c.d = 1.0
+	var ls: PackedFloat32Array = w.s
+	var k := clampi(ls.bsearch(c.u) - 1, 0, ls.size() - 2)
+	var a: Vector3 = w.p[k]; var b: Vector3 = w.p[k + 1]
+	var p := a.lerp(b, (c.u - ls[k]) / maxf(ls[k + 1] - ls[k], 0.01))
+	var d := p.distance_squared_to(cam)
+	if d < 160000.0: _near[i] = true
+	elif d > 193600.0: _near.erase(i)
+	var f: Vector3 = (b - a).normalized() * c.d
+	var mm := cars.multimesh
+	if d > 640000.0 * detail * detail or f.length_squared() < 0.5:
+		if _slot[i] < 0: return
+		var e := _who.size() - 1       # letzter Platz rueckt nach
+		var j := _who[e]
+		if j != i:
+			mm.set_instance_transform(_slot[i], mm.get_instance_transform(e))
+			mm.set_instance_color(_slot[i], _paint[j])
+			_who[_slot[i]] = j
+			_slot[j] = _slot[i]
+		_who.resize(e)
+		_slot[i] = -1
+		mm.visible_instance_count = e
+		return
+	if _slot[i] < 0:
+		_slot[i] = _who.size()
+		_who.append(i)
+		mm.visible_instance_count = _who.size()
+		mm.set_instance_color(_slot[i], _paint[i])
+	var r := f.cross(Vector3.UP).normalized()
+	mm.set_instance_transform(_slot[i], Transform3D(Basis(r, r.cross(f), -f), p + r * (w.w * 0.25) + Vector3.UP * 0.03))
 
 var others: Array = []       # belegte Abschnitte [von, bis] in Sued-km, fuer wartende Autos

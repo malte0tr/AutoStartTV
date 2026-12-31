@@ -15,7 +15,11 @@ void sky() {
 	}
 	if (EYEDIR.y > 0.01) {
 		vec2 p = EYEDIR.xz / (EYEDIR.y + 0.09) * 1.15 + 3.7;
+#ifdef LITE
+		float n = fbm(p * 1.08 + 0.17);
+#else
 		float n = fbm(p + 0.35 * fbm(p * 1.7));
+#endif
 		float a = smoothstep(1.0 - cover - 0.17, 1.0 - cover + 0.20, n + 0.12) * smoothstep(0.01, 0.16, EYEDIR.y);
 		float lit = clamp((n - fbm(p + LIGHT0_DIRECTION.xz * 0.22 + 0.1)) * 3.0 + 0.55, 0.0, 1.0);
 		c = mix(c, mix(cloud_dark, cloud_lit, lit), a * 0.92);

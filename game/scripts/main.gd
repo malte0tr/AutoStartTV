@@ -19,7 +19,7 @@ var look := Vector2.ZERO
 var fov := 62.0
 var orbit := 22.0
 var running := false
-var opt := {"dir": 0, "units": 1, "tod": 0, "weather": 0, "vol": 0.8, "vol_voice": 1.0, "vol_train": 0.8, "vol_env": 0.7, "gfx": 0, "help": true}
+var opt := {"dir": 0, "units": 1, "tod": 0, "weather": 0, "vol": 0.8, "vol_voice": 1.0, "vol_train": 0.8, "vol_env": 0.7, "gfx": 0, "help": true, "fps": 1, "side": 0}
 var args := {}
 var out_n := 0
 var walk: Walk
@@ -27,6 +27,7 @@ var traffic: Traffic
 var me := {}              # eigener Zug im Zugbetrieb
 var legs_done := 0
 var _zt := 0.0
+var _ta := 0.0           # seit dem letzten Schritt des Zugbetriebs vergangene Zeit
 var _refill := 0.0
 var _shake := 0.0
 
@@ -47,6 +48,8 @@ func _ready() -> void:
 	if args.has("selftest"):
 		get_tree().quit(SelfTest.run(route))
 		return
+	Touch.setup(get_window(), args)
+	if Touch.on: opt.gfx = 1
 	_load_cfg()
 	layer = CanvasLayer.new()
 	add_child(layer)
@@ -79,7 +82,10 @@ func _volume() -> void:
 # ---------------------------------------------------------------- Menue
 func _menu(result := []) -> void:
 	if menu: menu.queue_free()
-	menu = MainMenu.new()
+	menu = MenuTouch.new() if Touch.on else MainMenu.new()
+	if Touch.on:       # im Menue nur zeichnen, wenn sich etwas aendert
+		Engine.max_fps = 60
+		OS.low_processor_usage_mode = true
 	menu.route = route
 	menu.opt = opt
 	menu.result = result
@@ -91,6 +97,7 @@ func _menu(result := []) -> void:
 		_save_cfg())
 
 var _loading := false
+## Laden in Schritten, dazwischen ein Bild fuer den Ladebalken
 func _start_clicked(at := -1) -> void:
 	if _loading: return
 	_loading = true
@@ -98,48 +105,80 @@ func _start_clicked(at := -1) -> void:
 	var bg := ColorRect.new()
 	bg.color = UI.BG
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	menu.add_child(bg)
+	bg.z_index = 100
+	layer.add_child(bg)
 	var c := CenterContainer.new()
 	c.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.add_child(c)
-	UI.text(c, "Strecke wird geladen …" if at < 0 else "Haltestelle wird geladen …", 32, Color.WHITE, 700)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 18)
+	c.add_child(v)
+	UI.text(v, "Strecke wird geladen …" if at < 0 else "Haltestelle wird geladen …", 32, Color.WHITE, 700)
+	var pb := ProgressBar.new()
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(420, 12)
+	pb.add_theme_stylebox_override("background", UI.box(Color("2a2432"), 6, 0))
+	pb.add_theme_stylebox_override("fill", UI.box(UI.LIGHT, 6, 0))
+	v.add_child(pb)
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if at < 0: start()
-	else: start_view(at)
+	var todo := _steps(at)
+	pb.max_value = todo.size()
+	for t in todo:
+		t.call()
+		pb.value += 1
+		await get_tree().process_frame
+	for k in 3: await get_tree().process_frame       # erste Bilder hinter dem Ladebild: Shader uebersetzen
+	bg.queue_free()
 	_loading = false
 
 # ---------------------------------------------------------------- Spielstart
 func start(view := -1) -> void:
+	for t in _steps(view): t.call()
+
+func _steps(view: int) -> Array[Callable]:
+	var r: Array[Callable] = [_prepare.bind(view)]
+	var east: bool = opt.dir == 0 or view >= 0
+	sim = _new_sim(east, "E1" if east else "W1", START[opt.tod])
+	world = World.new()
+	world.detail = [1.0, 0.6, 0.4][opt.gfx]
+	if Touch.on or opt.gfx == 2: world.far = [2600.0, 1500.0, 850.0][opt.gfx]
+	r.append_array(world.steps(route, sim, TOD[opt.tod], WEATHER[opt.weather]))
+	r.append(_equip.bind(view))
+	r.append(_traffic.bind(view))
+	r.append(_go.bind(view))
+	return r
+
+func _prepare(_view: int) -> void:
+	OS.low_processor_usage_mode = false
 	if menu:
 		menu.queue_free()
 		menu = null
 	game = Node3D.new()
 	add_child(game)
 	legs_done = 0
-	var east: bool = opt.dir == 0 or view >= 0
-	sim = _new_sim(east, "E1" if east else "W1", START[opt.tod])
-	world = World.new()
 	game.add_child(world)
-	world.detail = 1.0 if opt.gfx == 0 else 0.6
-	get_viewport().msaa_3d = Viewport.MSAA_4X if opt.gfx == 0 else Viewport.MSAA_DISABLED
-	world.build(route, sim, TOD[opt.tod], WEATHER[opt.weather])
+	_quality(0)
+
+func _equip(view: int) -> void:
 	sound = Sound.new()
 	sound.night = opt.tod == 2
 	game.add_child(sound)
 	consist = []
 	if view < 0: consist = _train(sim.units, _dest(), 3007, true)
-	_traffic(view)
+
+func _go(view: int) -> void:
 	cam = Camera3D.new()
 	cam.near = 0.06
-	cam.far = 3000.0
 	cam.current = true
 	game.add_child(cam)
-	hud = Hud.new()
+	_quality(0)
+	hud = HudTouch.new() if Touch.on else Hud.new()
 	hud.sim = sim
 	hud.show_help = opt.help
 	layer.add_child(hud)
 	hud.help_toggled.connect(_toggle_help)
+	if hud is HudTouch: _touch_hud(hud)
 	sound.speaking.connect(func(k: String) -> void:
 		if hud: hud.subtitle = k)
 	auto = args.has("auto")
@@ -150,6 +189,7 @@ func start(view := -1) -> void:
 	running = true
 	cam_mode = 0
 	look = Vector2.ZERO
+	if view >= 0: _enter_view(view)
 
 func _dest() -> String: return "U6 Feuerbach Bf" if sim.east else "U6 Gerlingen"
 
@@ -225,12 +265,13 @@ func _turn() -> void:
 	_fix = -1.0
 
 ## Rundgang als Fahrgast an Haltestelle i
-func start_view(i: int) -> void:
-	start(i)
+func start_view(i: int) -> void: start(i)
+
+func _enter_view(i: int) -> void:
 	hud.visible = false
 	hud.show_help = false
 	auto = true
-	walk = Walk.new()
+	walk = WalkTouch.new() if Touch.on else Walk.new()
 	walk.world = world
 	walk.path = sim.path
 	layer.add_child(walk)
@@ -250,7 +291,7 @@ func view_station(i: int) -> void:
 ## Ein Schritt im Rundgang: Zuege, Ein- und Aussteigen, Signale, Geraeusche
 func _walk_step(dt: float) -> void:
 	sim.time += dt
-	traffic.step(dt)
+	var tick := _tick(dt)
 	_show_trains(dt)
 	walk.update(dt, cam)
 	var pos := cam.global_position
@@ -270,7 +311,7 @@ func _walk_step(dt: float) -> void:
 			if traffic.front(x)[0] == "S": world.board(dt, walk.i, doors, x.door > 0.9, 6)
 	_refill = 0.0 if busy else _refill + dt
 	if _refill > 14.0 and _refill - dt <= 14.0: world.refill(walk.i)
-	for g in sim.signals:
+	for g in sim.signals if tick else []:
 		var go := false
 		for x in traffic.trains:
 			if x.st == "run" and traffic.L(x).east:
@@ -289,6 +330,14 @@ func _walk_step(dt: float) -> void:
 	if bus >= 0: AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(opt.vol_train * clampf(14.0 / maxf(nd, 1.0), 0.0, 1.0), 0.0001)))
 	sound.update(dt, sim, 1.0, world.tun, world.rain != null, 0.0)
 
+## Zugbetrieb: zehn Schritte je Sekunde genuegen, gezeigt wird mit s + v * _ta
+func _tick(dt: float) -> bool:
+	_ta += dt
+	if _ta < 0.1: return false
+	traffic.step(_ta)
+	_ta = 0.0
+	return true
+
 ## Zuege des Zugbetriebs zeigen, Anzeiger fortschreiben
 func _show_trains(dt: float) -> void:
 	world.others = []
@@ -304,7 +353,8 @@ func _show_trains(dt: float) -> void:
 		var see: bool = l.path.pos(x.s).distance_to(pos) < 1500.0
 		for c in x.cars: c.visible = see
 		if not see: continue
-		_place(x.cars, l.path, x.s)
+		_place(x.cars, l.path, x.s + (x.v * _ta if x.st == "run" else 0.0))
+		x.seen = move_toward(x.get("seen", x.door), x.door, dt / 1.4)
 		if x.shown != x.dest:
 			x.shown = x.dest
 			for c in x.cars: c.set_dest(x.dest)
@@ -312,7 +362,7 @@ func _show_trains(dt: float) -> void:
 		x.cars[1].set_lights(false, 0.0, true)
 		for i in 2:
 			var sd: float = (1.0 if x.side == "r" else -1.0) * (1.0 if i == 0 else -1.0)
-			x.cars[i].set_door(sd, x.door)
+			x.cars[i].set_door(sd, x.seen)
 			x.cars[i].set_door(-sd, 0.0)
 	_zt += dt
 	if _zt > 0.5:
@@ -359,6 +409,7 @@ func stop_game(result := []) -> void:
 # ---------------------------------------------------------------- Ablauf
 func _process(dt: float) -> void:
 	if not running: return
+	if Touch.on and not paused: _regulate(dt)
 	dt = minf(dt, 0.1)
 	hud.paused = paused
 	hud.auto = auto
@@ -377,7 +428,7 @@ func _process(dt: float) -> void:
 		for c in consist: c.roll((sim.s - s0) * (1.0 if consist.find(c) % 2 == 0 else -1.0))
 	if sound.voice.playing or not sound.queue.is_empty(): sim.hold_doors()
 	_sync_me()
-	traffic.step(dt)
+	_tick(dt)
 	refresh(dt)
 	_show_trains(dt)
 
@@ -449,11 +500,100 @@ func _set_pause(p: bool) -> void:
 	AudioServer.set_bus_mute(0, p)
 
 func _notification(what: int) -> void:
-	if walk: return
-	# Fenster verliert den Fokus: gehaltene Tasten gelten nicht weiter
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and running and not auto and not args.has("shot"): _set_pause(true)
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST: _back()
+	if walk or not running or args.has("shot"): return
+	# Fenster verliert den Fokus: gehaltene Tasten gelten nicht weiter; Handy: App im Hintergrund
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not auto: _set_pause(true)
+	if what == NOTIFICATION_APPLICATION_PAUSED: _set_pause(true)
+
+## Zurueck-Geste von Android
+func _back() -> void:
+	if _loading: return
+	if walk: stop_game()
+	elif running:
+		if hud.show_help: _toggle_help()
+		else: _set_pause(not paused)
+	elif menu is MenuTouch: menu.back()
+
+# ---------------------------------------------------------------- Handy und Tablet
+var _q := 0              # Stufe der Selbstregelung, 0 = volle Aufloesung
+var _qt := -4.0
+var _qn := 0
+
+## Aufloesung der 3D-Ansicht und Sichtweite. Stufe 0 bis 4: immer sparsamer
+func _quality(q: int) -> void:
+	_q = q
+	_qt = -4.0 if q == 0 else -1.0
+	_qn = 0
+	var vp := get_viewport()
+	vp.msaa_3d = Viewport.MSAA_DISABLED if opt.gfx > 0 else Viewport.MSAA_2X if Touch.on else Viewport.MSAA_4X
+	if cam: cam.far = maxf(world.far * [1.0, 1.0, 1.0, 0.8, 0.6][q], 500.0)
+	if q > 2 and world.env: world.haze(world.far * [1.0, 1.0, 1.0, 0.8, 0.6][q])
+	if not Touch.on: return
+	var h := float(mini(get_window().size.x, get_window().size.y))
+	vp.scaling_3d_scale = clampf([1080.0, 760.0, 560.0][opt.gfx] / maxf(h, 1.0), 0.3, 1.0) * [1.0, 0.85, 0.72, 0.72, 0.62][q]
+	Engine.max_fps = 60 if opt.fps == 1 else 30
+
+## Reicht die Leistung nicht, Bildschaerfe und Sichtweite stufenweise senken
+func _regulate(dt: float) -> void:
+	if dt > 0.5: return         # Nachladen, Wechsel der App
+	_qt += dt
+	if _qt < 0.0: return
+	_qn += 1
+	if _qt < 3.0: return
+	var want := minf(Engine.max_fps, 45.0) * 0.92 if opt.fps == 1 else 27.0
+	if _qn / _qt < want and not args.has("shot"):
+		if _q < 4: _quality(_q + 1)
+		else:
+			Engine.max_fps = 30       # gleichmaessige 30 sind angenehmer als schwankende 35
+			_qt = -30.0
+			_qn = 0
+	else:
+		_qt = 0.0
+		_qn = 0
+
+func _touch_hud(h: HudTouch) -> void:
+	h.left = opt.side == 1
+	h.lit = true
+	h.cmd.connect(_cmd)
+	h.lever.connect(_touch_lever)
+	h.pad.look = func(d: Vector2) -> void:
+		look.x = wrapf(look.x - d.x * 0.0045, -PI, PI)
+		look.y = clampf(look.y - d.y * 0.0045, -1.2, 1.2)
+	h.pad.zoom = func(k: float) -> void:
+		if cam_mode == 1: orbit = clampf(orbit / k, 6.0, 90.0)
+		else: fov = clampf(fov / k, 25.0, 85.0)
+	h.pad.home = func() -> void:
+		look = Vector2.ZERO
+		fov = 62.0
+		orbit = 22.0
+
+func _touch_lever(v: float) -> void:
+	if auto:
+		auto = false
+		hud.note("Autopilot aus")
+	if roundf(v * 10.0) != roundf(sim.handle * 10.0): sound.one("click", -16)
+	sim.handle = v
+
+func _cmd(id: String) -> void:
+	match id:
+		"pause": _set_pause(not paused)
+		"menu":
+			_set_pause(false)
+			stop_game(_result())
+		"auto":
+			auto = not auto
+			hud.note("Autopilot fährt" if auto else "Autopilot aus")
+		"doors", "door_l", "door_r":
+			if auto: hud.note("Der Autopilot bedient die Türen")
+			else: _action(id)
+		_:
+			_action(id)
+			if id == "camera": hud.note(["Führerstand", "Außenansicht", "Fahrgastraum", "An der Strecke"][cam_mode])
+			if id == "light": hud.lit = lights
 
 func _unhandled_input(e: InputEvent) -> void:
+	if Touch.on and (e is InputEventMouse or e is InputEventScreenTouch or e is InputEventScreenDrag): return
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F11: MainMenu.fullscreen(self)
 	if not running: return
 	if walk:
@@ -487,19 +627,23 @@ func _unhandled_input(e: InputEvent) -> void:
 	if paused or a == "pause": return
 	if k == KEY_F5: auto = not auto
 	if k in [KEY_1, KEY_2, KEY_3, KEY_4]: _cam(k - KEY_1)
-	if not auto:       # Fahr- und Tuerbefehle gehoeren sonst dem Autopiloten
+	if not auto:       # Fahrbefehle gehoeren sonst dem Autopiloten
 		match a:
 			"power": _notch(1.0)
 			"brake": _notch(-1.0)
 			"coast", "full":
 				sim.handle = 0.0 if a == "coast" else -1.0
 				sound.one("click", -10)
-			"doors": sim.toggle_platform_door()
-			"door_l": sim.toggle_door("l")
-			"door_r": sim.toggle_door("r")
 		if k == KEY_UP: _notch(1.0)
 		if k == KEY_DOWN: _notch(-1.0)
+	_action(a)
+
+## Befehle, die Tasten und Touch-Bedienung gemeinsam haben
+func _action(a: String) -> void:
 	match a:
+		"doors": if not auto: sim.toggle_platform_door()
+		"door_l": if not auto: sim.toggle_door("l")
+		"door_r": if not auto: sim.toggle_door("r")
 		"emergency":
 			auto = false
 			sim.set_emergency()

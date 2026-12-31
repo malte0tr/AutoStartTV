@@ -16,9 +16,14 @@ float n3(vec3 x) {
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	float d = length(VERTEX);
-	float k = n3(wp * scale) - 0.5;
 	float fade = 1.0 - smoothstep(20.0, 90.0, d);
+#ifdef LITE
+	float k = 0.0, big = 0.0;
+	if (fade > 0.01 && grain > 0.0) k = n3(wp * scale) - 0.5;
+#else
+	float k = n3(wp * scale) - 0.5;
 	float big = n3(wp * 0.35) - 0.5;
+#endif
 	vec3 c = COLOR.rgb * (1.0 + k * grain * 4.0 * fade + big * 0.10);
 	ALBEDO = pow(max(c, vec3(0.0)), vec3(2.0));
 	ROUGHNESS = mix(rough, rough * 0.35, wet);

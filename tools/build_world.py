@@ -437,7 +437,8 @@ def terrain(x0, z0, size, res, tx, tz):
     f = f[~((zf == 1).any(1) & (zf == 2).any(1))]
     for pg in (WELL, *PITS.values()):
         if len(f) and pg.intersects(box(x0, z0, x0 + size, z0 + size)): tp = np.stack([X, Z], -1).reshape(-1, 2)[f]; f = f[~np.array([pg.intersects(Polygon(q)) for q in tp])]
-    ms = meshes.setdefault((f'ground_{tx}_{tz}', int(x0), int(z0), int(size)), Mesh()); ms.add(V, nr.reshape(-1, 3), uv, (1, 1, 1), f)
+    # ferne Kacheln zu groesseren Netzen zusammenfassen: weniger Zeichenaufrufe
+    g = 512 if res > 8 else 256 if res > 4 else int(size); ms = meshes.setdefault((f'ground_{tx}_{tz}', int(x0 // g * g), int(z0 // g * g), g), Mesh()); ms.add(V, nr.reshape(-1, 3), uv, (1, 1, 1), f)
     for e in (np.arange(m), np.arange(m) + m * (m - 1), np.arange(m) * m, np.arange(m) * m + m - 1):     # Schuerzen gegen Spalten
         lo = V[e].copy(); lo[:, 1] -= np.where(Zn.ravel()[e] == 2, .3, 2.5 if res < 5 else 9); k = np.arange(m - 1)      # ueber Tunneln nicht in die Roehre ragen
         ed = LineString(V[e][:, [0, 2]])

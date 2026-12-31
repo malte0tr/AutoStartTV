@@ -7,3 +7,4 @@
 /game/**/*.uid
 __pycache__/
 /local.properties
+/game/data/LIZENZEN.md

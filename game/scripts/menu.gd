@@ -164,7 +164,7 @@ func _av() -> void:
 	_slider(_page, "Ansagen", "vol_voice")
 	_slider(_page, "Fahrgeräusche", "vol_train")
 	_slider(_page, "Umgebung", "vol_env")
-	_choice(_page, "Grafik", "gfx", ["Hoch", "Niedrig (ohne Schatten)"])
+	_choice(_page, "Grafik", "gfx", ["Hoch", "Niedrig (ohne Schatten)", "Sehr niedrig (kurze Sicht)"])
 	UI.button(_page, "Vollbild ein / aus  (F11)", MainMenu.fullscreen.bind(self), 320, 42)
 
 static func fullscreen(n: Node) -> void:

@@ -39,7 +39,11 @@ func _initialize() -> void:
 	await tap(KEY_ESCAPE); chk("Bedienschild per Esc zu, Fahrt laeuft weiter", not m.hud.show_help and not m.paused)
 	await tap(KEY_ESCAPE); await tap(KEY_ESCAPE); await wait(5); chk("Hauptmenue", not m.running and m.menu != null)
 	m.menu.show_page(3); await wait(2); chk("Menueseite Haltestellen", m.menu._page.get_child_count() >= 3)
-	m.menu.view.emit(9); await wait(8); var w = m.walk; chk("Rundgang gestartet", w != null and w.i == 9 and m.auto)
+	m.menu.view.emit(9)
+	for i in 60:       # laedt in Schritten
+		await wait(1)
+		if m.walk and not m._loading: break
+	var w = m.walk; chk("Rundgang gestartet", w != null and w.i == 9 and m.auto)
 	var u0: float = w.u; var q0: float = w.q
 	key(KEY_W); await wait(90); key(KEY_W, false); chk("Gehen", absf(w.u - u0) + absf(w.q - q0) > 1.0)
 	key(KEY_A); key(KEY_SHIFT); await wait(300); key(KEY_SHIFT, false); key(KEY_A, false); chk("bleibt auf dem Bahnsteig", w._floor(w.u, w.q) > 0.9)

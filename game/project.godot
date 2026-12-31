@@ -3,10 +3,11 @@ config_version=5
 [application]
 
 config/name="U6 Stadtbahnsimulator"
-config/version="1.5.0"
+config/version="1.6.0"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.5", "GL Compatibility")
 config/icon="res://icon.png"
+config/quit_on_go_back=false
 config/use_custom_user_dir=true
 config/custom_user_dir_name="u6-stadtbahnsimulator"
 boot_splash/bg_color=Color(0.082, 0.07, 0.106, 1)
@@ -18,15 +19,20 @@ window/size/viewport_width=1600
 window/size/viewport_height=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+window/handheld/orientation=4
 
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/msaa_3d.mobile=0
 lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/size.mobile=2048
 textures/default_filters/anisotropic_filtering_level=3
+textures/default_filters/anisotropic_filtering_level.mobile=1
 textures/vram_compression/import_s3tc_bptc=true
+textures/vram_compression/import_etc2_astc=true
 
 [importer_defaults]
 

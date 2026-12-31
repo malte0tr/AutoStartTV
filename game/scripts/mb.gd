@@ -1,7 +1,29 @@
 class_name MB extends RefCounted
 ## Kleiner Netzbauer: sammelt Quader/Vierecke je Material, liefert ein ArrayMesh.
+## Mit merge = true (Handy) landen alle einfachen Werkstoffe in einer gemeinsamen Oberflaeche.
+
+static var merge := false
+static var _plain: ShaderMaterial
+static var _is_plain := {}         # Material -> bool, einmal geprueft
 
 var surf := {}
+var _merge := false
+
+func _init(p_merge := true) -> void: _merge = merge and p_merge
+
+static func plain() -> ShaderMaterial:
+	if _plain == null:
+		_plain = ShaderMaterial.new()
+		_plain.shader = load("res://shaders/plain.gdshader")
+	return _plain
+
+## Undurchsichtig, ohne Textur und zur Laufzeit unveraendert
+static func _simple(mat: Material) -> bool:
+	if not _is_plain.has(mat):
+		var m := mat as StandardMaterial3D
+		_is_plain[mat] = m != null and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and m.albedo_texture == null and m.cull_mode == BaseMaterial3D.CULL_BACK \
+			and m.shading_mode == BaseMaterial3D.SHADING_MODE_PER_PIXEL and not m.vertex_color_use_as_albedo and not m.has_meta("dyn")
+	return _is_plain[mat]
 
 func st(mat: Material) -> SurfaceTool:
 	if not surf.has(mat):
@@ -18,6 +40,16 @@ func quad(mat: Material, a: Vector3, b: Vector3, c: Vector3, d: Vector3, inside:
 	if n.dot((a + c) * 0.5 - inside) < 0.0:
 		n = -n
 		var t := b; b = d; d = t
+	if _merge and _simple(mat):
+		var m: StandardMaterial3D = mat
+		var t := st(plain())
+		var k := m.albedo_color
+		k.a = m.roughness
+		t.set_color(k)
+		t.set_uv(Vector2(m.metallic, m.emission_energy_multiplier if m.emission_enabled else 0.0))
+		t.set_normal(n)
+		for p in [a, c, b, a, d, c]: t.add_vertex(p)
+		return
 	var s := st(mat)
 	for p in [a, c, b, a, d, c]:
 		s.set_normal(n)

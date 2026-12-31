@@ -13,6 +13,9 @@ und weiteren Quellen: <https://github.com/tilezen/joerd/blob/master/docs/attribu
 **Geräusche und Vegetationstexturen**: vollständig selbst berechnet (`tools/build_audio.py`, `tools/make_textures.py`).
 Fremde Tonaufnahmen, etwa von SSB-Ansagen, sind nicht enthalten.
 
+**Android-Fassung**: enthält zusätzlich Bibliotheken von AndroidX und Kotlin (Apache License 2.0,
+<https://www.apache.org/licenses/LICENSE-2.0>) aus der Exportvorlage von Godot.
+
 „U6“, „SSB“ und Haltestellennamen dienen nur der Beschreibung. Kein Produkt der Stuttgarter Straßenbahnen AG.
 
 ## Godot Engine (MIT)

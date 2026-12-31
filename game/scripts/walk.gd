@@ -101,8 +101,14 @@ func set_station(k: int, route: Dictionary) -> void:
 
 func _stand(z: int) -> void:
 	var r: Array = zones[z]
-	u = clampf((a + b) / 2.0 - 12.0, r[0] + 1.0, r[1] - 1.0)
 	q = lerpf(r[2], r[3], 0.55)
+	var best := -1.0
+	for d: float in [0.0, -3.0, 3.0, -6.0, 6.0, -9.0, 9.0]:      # nicht mitten in einer Gruppe Wartender beginnen
+		var w := clampf((a + b) / 2.0 - 12.0 + d, r[0] + 1.0, r[1] - 1.0)
+		var fr := world.gap(i, path.xf(w, q, 0.96).origin, 4.0)
+		if fr > best + 0.01:
+			best = fr
+			u = w
 	y = 0.96
 	var f := path.dir(u) * (-1.0 if q > 0.0 else 1.0)      # dem einfahrenden Zug entgegen
 	yaw = atan2(-f.x, -f.z) + (-0.28 if q > 0.0 else -0.28)
