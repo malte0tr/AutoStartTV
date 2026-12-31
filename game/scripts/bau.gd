@@ -157,6 +157,7 @@ func display(b: MB, u: float, q: float, y: float, top: float, east: bool, txt: S
 	var bl := w._std(Color("1f3f9a"), 0.5)
 	bx(b, bl, u - 0.09, u + 0.09, q - 1.3, q + 1.3, y - 0.31, y + 0.31)
 	for k in [-0.7, 0.7]: ln(b, h.m.dark, [u, q + k, y + 0.3], [u, q + k, top], 0.03)
+	var ls := []
 	for f in [-1.0, 1.0]:
 		bx(b, h.m.black, minf(u, u + 0.1 * f), maxf(u, u + 0.1 * f), q - (1.22 if f > 0 else 0.62), q + (0.62 if f > 0 else 1.22), y - 0.24, y + 0.24)
 		bx(b, h.m.board, minf(u, u + 0.1 * f), maxf(u, u + 0.1 * f), q + (0.7 if f > 0 else -1.22), q + (1.22 if f > 0 else -0.7), y - 0.26, y + 0.26)
@@ -164,7 +165,9 @@ func display(b: MB, u: float, q: float, y: float, top: float, east: bool, txt: S
 		n.transform = p.xf(u, q, 0.0)
 		w.add_child(n)
 		h._lab(n, Vector3(-0.3 * f, y, -0.11 * f), PI if f > 0 else 0.0, txt, 0.26, 1.7, Color(1.0, 0.62, 0.1), true)
+		ls.append(n.get_child(0))
 		h._hands(n, Vector3(0.96 * f, y, -0.115 * f), PI if f > 0 else 0.0, 0.2, 0.012)
+	h.zza_add(ls, not txt.contains("Gerlingen"), P(u, q, y) + o, 0.26, 1.7, (1 if q < -5.0 else 2) if h.cur == "Gerlingen" else 0)
 
 func bench(b: MB, u: float, q: float, back: float, m: Material = null) -> void:
 	var c: Material = m if m else h.m.wood
@@ -197,3 +200,79 @@ func lamp(u: float, q: float, y: float, e := 1.4) -> void:
 	w.add_child(n)
 	h._omni(n, y)
 	(n.get_child(0) as OmniLight3D).light_energy = e
+
+# ---------------------------------------------------------------- Ausstattung oberirdischer Haltestellen
+## Wuerfelsaeule: Uhr, U, Werbung
+func stele(b: MB, u: float, q: float, y: float, name: String, ad: Color) -> void:
+	bx(b, steel, u - 0.09, u + 0.09, q - 0.09, q + 0.09, y - 0.6, y + 2.6)
+	bx(b, conc, u - 0.3, u + 0.3, q - 0.3, q + 0.3, y - 0.6, y + 0.12)
+	for i in 3:
+		var y0 := y + 2.6 + i * 1.02
+		bx(b, steel, u - 0.5, u + 0.5, q - 0.5, q + 0.5, y0, y0 + 1.0)
+		var m: Material = [w._std(ad, 0.6, w.night * 0.4), h.m.blue, h.m.board][i]
+		bx(b, m, u - 0.515, u + 0.515, q - 0.42, q + 0.42, y0 + 0.08, y0 + 0.92)
+		bx(b, m, u - 0.42, u + 0.42, q - 0.515, q + 0.515, y0 + 0.08, y0 + 0.92)
+	for f in [["w", -0.525, 0.0], ["o", 0.525, 0.0], ["s", 0.0, 0.525], ["n", 0.0, -0.525]]:
+		lab(u + f[1], q + f[2], y + 4.15, f[0], "U", 0.6, 0.7, Color.WHITE)
+		lab(u + f[1], q + f[2], y + 3.05, f[0], name, 0.2, 0.75, Color.WHITE if ad.v < 0.75 else Color(0.1, 0.1, 0.1))
+		var n := Node3D.new()
+		n.transform = p.xf(u + f[1] * 1.02, q + f[2] * 1.02, y + 5.14)
+		w.add_child(n)
+		h._hands(n, Vector3.ZERO, {"s": PI / 2, "n": -PI / 2, "w": 0.0, "o": PI}[f[0]], 0.36, 0.022)
+
+## Wartehalle: flaches Dach mit weisser Blende, dunkle Stuetzen, Glaswaende. qb = Rueckseite, qf = Gleisseite
+func hall(b: MB, u0: float, u1: float, qb: float, qf: float, name: String, roof: Material = null, slope := 0.0) -> void:
+	var r: Material = roof if roof else h.m.white
+	var e := signf(qf - qb)
+	var y := Y0 + 2.5
+	qd(b, r, [u0, qb - e * 0.1, y + 0.36], [u1, qb - e * 0.1, y + 0.36], [u1, qf, y + 0.36 + slope], [u0, qf, y + 0.36 + slope], [u0, qb, 0])
+	qd(b, h.m.dark, [u0, qb - e * 0.1, y], [u1, qb - e * 0.1, y], [u1, qf, y + slope], [u0, qf, y + slope], [u0, qb, 9])
+	for f in [[u0, qf, u1, qf], [u0, qb - e * 0.1, u1, qb - e * 0.1]]: qd(b, r, [f[0], f[1], y + (slope if f[1] == qf else 0.0)], [f[2], f[3], y + (slope if f[1] == qf else 0.0)], [f[2], f[3], y + 0.36 + (slope if f[1] == qf else 0.0)], [f[0], f[1], y + 0.36 + (slope if f[1] == qf else 0.0)], [(u0 + u1) / 2, (qb + qf) / 2, y])
+	for u in [u0, u1]: qd(b, r, [u, qb - e * 0.1, y], [u, qf, y + slope], [u, qf, y + 0.36 + slope], [u, qb - e * 0.1, y + 0.36], [(u0 + u1) / 2, qb, y])
+	var n := maxi(3, int((u1 - u0) / 2.6))
+	for i in n + 1:
+		var u := lerpf(u0 + 0.5, u1 - 0.5, float(i) / n)
+		bx(b, h.m.black, u - 0.05, u + 0.05, qb - 0.05, qb + 0.05, Y0, y)
+		if i < n: qd(b, glass, [u, qb, Y0 + 0.15], [lerpf(u0 + 0.5, u1 - 0.5, float(i + 1) / n), qb, Y0 + 0.15], [lerpf(u0 + 0.5, u1 - 0.5, float(i + 1) / n), qb, y - 0.1], [u, qb, y - 0.1], [u, qf, 1])
+	for u in [u0 + 0.5, u1 - 0.5]:
+		bx(b, h.m.black, u - 0.05, u + 0.05, qb + e * 1.35 - 0.05, qb + e * 1.35 + 0.05, Y0, y)
+		qd(b, glass, [u, qb, Y0 + 0.15], [u, qb + e * 1.35, Y0 + 0.15], [u, qb + e * 1.35, y - 0.1], [u, qb, y - 0.1], [(u0 + u1) / 2, qb, 1])
+	bx(b, lit, u0 + 1.0, u1 - 1.0, (qb + qf) / 2 - 0.08, (qb + qf) / 2 + 0.08, y - 0.05, y)
+	bx(b, h.m.wood, u0 + 1.0, u0 + 4.0, minf(qb + e * 0.15, qb + e * 0.6), maxf(qb + e * 0.15, qb + e * 0.6), Y0 + 0.42, Y0 + 0.48)
+	for u in [u0 + 1.2, u0 + 3.8]: bx(b, h.m.dark, u - 0.04, u + 0.04, minf(qb + e * 0.2, qb + e * 0.5), maxf(qb + e * 0.2, qb + e * 0.5), Y0, Y0 + 0.42)
+	lab((u0 + u1) / 2, qf + e * 0.015, y + 0.18 + slope, "s" if e > 0 else "n", name, 0.26, 3.6, Color(0.05, 0.05, 0.06))
+
+## Gelaender mit zwei Holmen, Hoehe folgt den Punkten [u, q, y]
+func rail2(b: MB, pts: Array, m: Material = null) -> void:
+	var c: Material = m if m else h.m.post
+	for i in pts.size() - 1:
+		var a := P(pts[i][0], pts[i][1], pts[i][2]); var d := P(pts[i + 1][0], pts[i + 1][1], pts[i + 1][2])
+		for y in [0.55, 1.05]: b.bar(c, a + Vector3.UP * y, d + Vector3.UP * y, 0.032)
+		var k := maxi(1, int(round(a.distance_to(d) / 2.2)))
+		for j in k + 1: b.bar(c, a.lerp(d, float(j) / k) - Vector3.UP * 0.3, a.lerp(d, float(j) / k) + Vector3.UP * 1.05, 0.032)
+
+## Flache LED-Mastleuchte mit ein oder zwei Fluegeln (dq = Richtung des Fluegels)
+func led(b: MB, u: float, q: float, y: float, ht: float, dqs: Array) -> void:
+	rd(b, h.m.post, [u, q, y], [u, q, y + ht], 0.055, 8)
+	for e in dqs:
+		qd(b, h.m.post, [u - 0.13, q, y + ht], [u + 0.13, q, y + ht], [u + 0.10, q + e * 0.8, y + ht + 0.14], [u - 0.10, q + e * 0.8, y + ht + 0.14], [u, q, 0])
+		qd(b, lit, [u - 0.10, q + e * 0.18, y + ht - 0.0], [u + 0.10, q + e * 0.18, y + ht - 0.0], [u + 0.08, q + e * 0.76, y + ht + 0.10], [u - 0.08, q + e * 0.76, y + ht + 0.10], [u, q, 99])
+
+## Rampe vom Ueberweg zum Bahnsteig mit Gelaendern
+func ramp(b: MB, u0: float, u1: float, q0: float, q1: float, y0: float, y1: float) -> void:
+	qd(b, pave, [u0, q0, y0], [u1, q0, y1], [u1, q1, y1], [u0, q1, y0], [u0, q0, -9])
+	for q in [q0, q1]: qd(b, conc, [u0, q, y0 - 1.2], [u1, q, y1 - 2.2], [u1, q, y1], [u0, q, y0], [u0, (q0 + q1) / 2, 0])
+	for q in [q0 + 0.06, q1 - 0.06]: rail2(b, [[u0, q, y0], [u1, q, y1]])
+
+## Gelbe Kaesten am Gleis, Ampel am Ueberweg
+func boxes(b: MB, us: Array, q: float) -> void:
+	var m := w._std(Color("e2a21c"), 0.6)
+	for u in us:
+		bx(b, m, u - 0.22, u + 0.22, q - 0.16, q + 0.16, 0.0, 0.32)
+		ln(b, h.m.dark, [u, q, -0.3], [u, q, 0.0], 0.03)
+
+func ampel(b: MB, u: float, q: float, y: float, f: float) -> void:
+	rd(b, h.m.post, [u, q, y - 0.4], [u, q, y + 3.6], 0.07, 10)
+	bx(b, w._std(Color("c9c3a0"), 0.7), u - 0.14, u + 0.14, q - 0.16, q + 0.16, y + 2.4, y + 3.3)
+	for k in 2: rd(b, w._std([Color("20c060"), Color("5a1410")][k], 0.5, 1.4 if k == 0 else 0.0), [u + f * 0.14, q, y + 2.65 + k * 0.38], [u + f * 0.16, q, y + 2.65 + k * 0.38], 0.12, 14, true)
+	bx(b, h.m.board, u - 0.02, u + 0.02, q - 0.3, q + 0.3, y + 1.7, y + 2.15)

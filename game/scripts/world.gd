@@ -23,6 +23,7 @@ var lampmat: StandardMaterial3D
 var _opp: TrackPath
 var _t := 0.0
 var halts: Stations
+var dyn: Node3D          # Signale, Tafeln und Fahrgaeste des befahrenen Fahrwegs
 
 const HALLS := {"Wilhelm-Geiger-Platz": 28.0, "Gerlingen": 24.0, "Weilimdorf Löwen-Markt": 38.0, "Föhrich": 26.0}
 const SKY := {"tag": [Color("3f77b8"), Color("b9cbd8"), 1.05, 0.5, Vector3(-46, 35, 0), Color(1, 0.96, 0.88), 0.0],
@@ -35,10 +36,21 @@ func build(p_route: Dictionary, p_sim: Sim, tod: String, weather: String) -> voi
 	_environment(tod, weather)
 	_static()
 	_instances()
+	_halts()
+	_cars()
+	set_sim(p_sim)
+
+## Nach dem Wenden: neuer Fahrweg
+func set_sim(p_sim: Sim) -> void:
+	sim = p_sim
+	if dyn: dyn.queue_free()
+	dyn = Node3D.new()
+	add_child(dyn)
+	people = {}
+	_opp = TrackPath.new(route["west" if sim.east else "east"])
 	_signals()
 	_signs()
 	_people()
-	_cars()
 
 # ---------------------------------------------------------------- Licht und Wetter
 func _environment(tod: String, weather: String) -> void:
@@ -320,7 +332,7 @@ func _signals() -> void:
 	for g in sim.signals:
 		var n := Node3D.new()
 		n.transform = sim.path.xf(g.s, 2.25)
-		add_child(n)
+		dyn.add_child(n)
 		var b := MB.new()
 		var bk := _std(Color(0.04, 0.04, 0.045), 0.7)
 		var lens := _std(Color(0.10, 0.10, 0.11), 0.2)
@@ -373,18 +385,30 @@ func _signs() -> void:
 		if l[0] > 30.0:
 			var n := Node3D.new()
 			n.transform = sim.path.xf(l[0], 2.2)
-			add_child(n)
+			dyn.add_child(n)
 			var b := MB.new()
 			b.bar(post, Vector3(0, -0.7, -0.03), Vector3(0, 2.3, -0.03), 0.03)
 			b.box(_std(Color(0.98, 0.8, 0.05), 0.7, 0.15), Vector3(-0.2, 1.75, -0.02), Vector3(0.2, 2.25, 0.0))
 			n.add_child(b.node())
 			_label(Transform3D(Basis.IDENTITY, Vector3(0, 2.0, 0.012)), str(int(l[1] / 10)), 96, 0.0042, Color(0.05, 0.05, 0.05), n)
+	for st in sim.stations:       # Haltetafeln
+		var n := Node3D.new()
+		var sg := 1.0 if st.side == "r" else -1.0
+		n.transform = sim.path.xf(st.stop + 0.6, sg * 1.95, 0.96) if not st.has("turn") else sim.path.xf(st.stop + 0.6, 2.3, 0.0)
+		dyn.add_child(n)
+		var m := MB.new()
+		m.bar(post, Vector3(0, -0.6 if st.has("turn") else 0.0, -0.03), Vector3(0, 2.2, -0.03), 0.025)
+		m.box(_std(Color(0.03, 0.03, 0.03)), Vector3(-0.17, 1.75, -0.02), Vector3(0.17, 2.2, 0.0))
+		n.add_child(m.node())
+		_label(Transform3D(Basis.IDENTITY, Vector3(0, 1.97, 0.012)), "H", 96, 0.004, Color.WHITE, n)
+
+## Bahnsteigausstattung beider Richtungen, einmal je Spielstart
+func _halts() -> void:
 	# Bahnsteigausstattung fuer beide Richtungen
 	halts = Stations.new(self)
 	if route.has("landmark"): halts.bahnhof(route.landmark)
 	for dn in ["east", "west"]:
-		var p: TrackPath = sim.path if (dn == "east") == sim.east else TrackPath.new(route[dn])
-		if (dn == "east") != sim.east: _opp = p
+		var p := TrackPath.new(route[dn])
 		halts.build(dn, p, route[dn].stations, route[dn].tunnel)
 		for st in route[dn].stations:
 			var sg := 1.0 if st.side == "r" else -1.0
@@ -398,20 +422,13 @@ func _signs() -> void:
 					o.distance_fade_begin = 130.0
 					o.transform = p.xf(lerpf(st.a + 6, st.b - 6, k / 3.0), sg * 2.8, 4.8)
 					add_child(o)
-			if p == sim.path:       # Haltetafel
-				var n := Node3D.new()
-				n.transform = p.xf(st.stop + 0.6, sg * 1.95, 0.96)
-				add_child(n)
-				var m := MB.new()
-				m.bar(post, Vector3(0, 0, -0.03), Vector3(0, 2.2, -0.03), 0.025)
-				m.box(_std(Color(0.03, 0.03, 0.03)), Vector3(-0.17, 1.75, -0.02), Vector3(0.17, 2.2, 0.0))
-				n.add_child(m.node())
-				_label(Transform3D(Basis.IDENTITY, Vector3(0, 1.97, 0.012)), "H", 96, 0.004, Color.WHITE, n)
 
 # ---------------------------------------------------------------- Fahrgaeste
 var _pmesh: ArrayMesh
 
-func _people() -> void:
+## Figur, einmal erzeugt und von allen Gruppen geteilt
+func person() -> ArrayMesh:
+	if _pmesh: return _pmesh
 	_pmesh = ArrayMesh.new()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -449,9 +466,16 @@ func _people() -> void:
 	add.call(bag, Transform3D(Basis(), Vector3(0, 1.2, 0.18)), 5)
 	st.commit(_pmesh)
 	_pmesh.surface_set_material(0, _shader("person"))
+	return _pmesh
+
+func _people() -> void:
+	person()
+	_crowds()
+
+func _crowds() -> void:
 	var rg := RandomNumberGenerator.new()
 	rg.seed = 66
-	for i in sim.stations.size():
+	for i in sim.n_real:
 		var s: Dictionary = sim.stations[i]
 		_crowd(i, s, sim.path, s.wait, rg)
 	for s in route["west" if sim.east else "east"].stations: _crowd(-1, s, _opp, rg.randi_range(2, 14), rg)
@@ -467,7 +491,7 @@ func _crowd(i: int, s: Dictionary, p: TrackPath, n: int, rg: RandomNumberGenerat
 	mi.multimesh = mm
 	mi.position = o
 	mi.visibility_range_end = 350.0
-	add_child(mi)
+	dyn.add_child(mi)
 	var sg := 1.0 if s.side == "r" else -1.0
 	var l := []
 	for k in n + 14:
@@ -529,6 +553,21 @@ func board(dt: float, i: int, doors: Array, open: bool, outn: int) -> void:
 			if absf(e.u - e.tu) < 0.05 and absf(e.q - e.tq) < 0.05: e.state = 3
 		_place(c.mm, k, e, sim.path, c.o)
 
+## Neue Fahrgaeste, nachdem ein Zug abgefahren ist (Rundgang)
+func refill(i: int) -> void:
+	if not people.has(i): return
+	var c: Dictionary = people[i]
+	var s: Dictionary = sim.stations[i]
+	c.t = 0.0
+	for k in c.l.size():
+		var e: Dictionary = c.l[k]
+		e.erase("door")
+		e.u = randf_range(s.a + 6, s.b - 6)
+		e.q = c.sg * randf_range(2.6, 1.42 + maxf(s.far - 0.5, 1.3))
+		e.on = k < c.n
+		e.state = 0
+		_place(c.mm, k, e, sim.path, c.o)
+
 # ---------------------------------------------------------------- Strassenverkehr
 func _cars() -> void:
 	var rg := RandomNumberGenerator.new()
@@ -572,7 +611,6 @@ func _cars() -> void:
 	add_child(cars)
 
 func _move_cars(dt: float, cam: Vector3) -> void:
-	var tail := sim.s - sim.length()
 	for i in carlist.size():
 		var c: Dictionary = carlist[i]
 		var w: Dictionary = ways[c.w]
@@ -580,9 +618,8 @@ func _move_cars(dt: float, cam: Vector3) -> void:
 		for x in w.x:       # Bahnuebergang: warten, solange ein Zug naht
 			var dd: float = (x[0] - c.u) * c.d
 			if dd > 4.0 and dd < 22.0:
-				var km: float = x[1] if sim.east else sim.path.length - x[1]
-				var block := km > tail - 12.0 and km < sim.s + 130.0
-				for o in others: block = block or absf(o - x[1]) < 75.0
+				var block := false
+				for o in others: block = block or (x[1] > o[0] and x[1] < o[1])
 				if block: target = 0.0 if dd < 13.0 else 3.0
 		c.c = move_toward(c.c, target, dt * (6.0 if target < c.c else 2.0))
 		c.u += c.c * c.d * dt
@@ -598,4 +635,4 @@ func _move_cars(dt: float, cam: Vector3) -> void:
 		var r := f.cross(Vector3.UP).normalized()
 		cars.multimesh.set_instance_transform(i, Transform3D(Basis(r, r.cross(f), -f), p + r * (w.w * 0.25) + Vector3.UP * 0.03))
 
-var others: Array = []       # Gleis-km (Ost) entgegenkommender Zuege
+var others: Array = []       # belegte Abschnitte [von, bis] in Sued-km, fuer wartende Autos

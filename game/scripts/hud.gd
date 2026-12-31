@@ -174,8 +174,11 @@ func _hint(st: Dictionary, d: float) -> String:
 	if not sim.doors_closed():
 		if sim.exchange > 0.0: return "Fahrgastwechsel läuft …"
 		if sim.closing > 0.0: return "Türen schließen …"
+		if sim.turns and sim.at_end() and sim.east: return "Durchsage läuft …" if sim.ann_t > 0.0 else "Türen schließen mit Abfahrtsmelodie: %s  –  dann in die Wendeanlage" % key
 		if sim.idx < sim.stations.size() - 1 and sim.time < st.dep - 5.0: return "Fahrgastwechsel beendet – Abfahrt in %d s" % int(st.dep - sim.time)
 		return "Türen schließen: %s" % key
+	if st.has("turn"):
+		return "Wendeanlage: an der Tafel H halten, noch %.0f m – dort wechselt der Führerstand" % d if d > 12.0 else "Führerstandswechsel …" if sim.v < 0.05 else ""
 	if sim.v < 0.05 and sim.at_station and not sim.served: return "Türen freigeben: %s  (Bahnsteig %s)" % [key, "links" if st.side == "l" else "rechts"]
 	if sim.served and sim.at_station and sim.v < 0.05:
 		var g := sim.next_signal()

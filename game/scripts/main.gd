@@ -11,7 +11,6 @@ var menu: MainMenu
 var game: Node3D
 var cam: Camera3D
 var consist: Array[DT8Car] = []     # eigener Zug, Wagen 0 vorn
-var npcs := []
 var auto := false
 var paused := false
 var lights := true
@@ -24,7 +23,11 @@ var opt := {"dir": 0, "units": 1, "tod": 0, "weather": 0, "vol": 0.8, "vol_voice
 var args := {}
 var out_n := 0
 var walk: Walk
-var _view_wait := 0.0
+var traffic: Traffic
+var me := {}              # eigener Zug im Zugbetrieb
+var legs_done := 0
+var _zt := 0.0
+var _refill := 0.0
 var _shake := 0.0
 
 const TOD := ["tag", "abend", "nacht"]
@@ -107,15 +110,15 @@ func _start_clicked(at := -1) -> void:
 	_loading = false
 
 # ---------------------------------------------------------------- Spielstart
-func start() -> void:
+func start(view := -1) -> void:
 	if menu:
 		menu.queue_free()
 		menu = null
 	game = Node3D.new()
 	add_child(game)
-	sim = Sim.new()
-	sim.setup(route, opt.dir == 0, opt.units + 1, START[opt.tod])
-	sim.event.connect(_on_event)
+	legs_done = 0
+	var east: bool = opt.dir == 0 or view >= 0
+	sim = _new_sim(east, "E1" if east else "W1", START[opt.tod])
 	world = World.new()
 	game.add_child(world)
 	world.detail = 1.0 if opt.gfx == 0 else 0.6
@@ -124,8 +127,9 @@ func start() -> void:
 	sound = Sound.new()
 	sound.night = opt.tod == 2
 	game.add_child(sound)
-	consist = _train(sim.units, "U6 Feuerbach Bf" if sim.east else "U6 Gerlingen", 3007, true)
-	_npc_setup()
+	consist = []
+	if view < 0: consist = _train(sim.units, _dest(), 3007, true)
+	_traffic(view)
 	cam = Camera3D.new()
 	cam.near = 0.06
 	cam.far = 3000.0
@@ -141,19 +145,88 @@ func start() -> void:
 	auto = args.has("auto")
 	lights = true
 	paused = false
-	_ending = false
 	_fix = -1.0
 	_hold = 0.0
 	running = true
 	cam_mode = 0
 	look = Vector2.ZERO
 
+func _dest() -> String: return "U6 Feuerbach Bf" if sim.east else "U6 Gerlingen"
+
+func _new_sim(east: bool, leg: String, time: float) -> Sim:
+	var r := Sim.new()
+	r.turns = true
+	r.setup(route, east, opt.units + 1, time, leg)
+	r.gate = _gate
+	r.event.connect(_on_event)
+	return r
+
+## Zugbetrieb aufstellen; view = Haltestelle des Rundgangs oder -1
+func _traffic(view: int) -> void:
+	traffic = Traffic.new(route)
+	me = {}
+	if view < 0:
+		me = traffic.add("U6", sim.leg, sim.s, sim.units, true)
+		if sim.east: traffic.plat[2] = me.id
+	traffic.setup(-1.0 if view < 0 else traffic.loc(traffic.legs.E1, sim.stations[view].stop)[1])
+	traffic.pa.connect(func(k: String, x: Dictionary) -> void:
+		if cam: sound.far(k, cam.global_position.distance_to(traffic.L(x).path.pos(x.s - 19.0))))
+	for x in traffic.trains:
+		if not x.player: x.cars = _train(1, x.dest, 3021 + x.id * 14, false)
+		x.shown = x.dest
+
+## Fahrstrasse fuer das Signal g frei?
+func _gate(g: Dictionary) -> bool:
+	if me.is_empty(): return true
+	match g.get("kind", ""):
+		"gerlingen": return traffic.go_gerlingen(me)
+		"abstellung": return traffic.go_tail(me)
+		"wende": return traffic.go_back(me)
+		"einfahrt":
+			var w := traffic.enter_gerlingen(me)
+			if w == "": return false
+			if w != sim.leg:
+				sim.reroute(route, w)
+				me.leg = w
+				world.set_sim(sim)
+				for q in sim.signals: world.signal_changed(q)
+			hud.say("Einfahrt Gerlingen Gleis %s" % w.right(1))
+			return true
+	return traffic.block_free(me) if g.exit else true
+
+## Fuehrerstandswechsel: in Gerlingen am Bahnsteig, hinter Feuerbach in der Wendeanlage
+func _turn() -> void:
+	var old := sim
+	var tl := traffic.tail(me)
+	var east := not old.east
+	var leg := "W1" if not east else "E2" if tl[0] == "N" else "E1"
+	consist.reverse()
+	sim = _new_sim(east, leg, old.time)
+	sim.s = traffic.s_of(traffic.legs[leg], tl[0], tl[1])
+	sim.score = old.score
+	sim.stats = old.stats
+	sim.pax_total = old.pax_total
+	for g in sim.signals: g.passed = g.s < sim.s
+	me.leg = leg
+	me.s = sim.s
+	world.set_sim(sim)
+	hud.sim = sim
+	if east:       # Tueren bleiben offen, neue Fahrgaeste steigen ein
+		var sd: String = sim.stations[0].side
+		sim.door[sd] = old.door[old.stations[old.idx].side]
+		sim.door_cmd[sd] = true
+		sim.shift(20.0)
+		sim._serve()
+	else:
+		sim.shift(80.0)
+		hud.say("Führerstand gewechselt – Fahrtrichtung Gerlingen")
+	for c in consist: c.set_dest(_dest())
+	look = Vector2.ZERO
+	_fix = -1.0
+
 ## Rundgang als Fahrgast an Haltestelle i
 func start_view(i: int) -> void:
-	var d: int = opt.dir
-	opt.dir = 0
-	start()
-	opt.dir = d
+	start(i)
 	hud.visible = false
 	hud.show_help = false
 	auto = true
@@ -163,48 +236,90 @@ func start_view(i: int) -> void:
 	layer.add_child(walk)
 	walk.leave.connect(func() -> void: stop_game())
 	walk.go.connect(view_station)
-	view_station(i)
+	walk.set_station(i, route)
+	sound.speaking.connect(func(k: String) -> void:
+		if walk: walk.say(k))
 
 func view_station(i: int) -> void:
 	walk.set_station(i, route)
-	_view_sim(i)
-	for n in npcs: _view_npc(n, true)
+	for x in traffic.trains:
+		for c in x.cars: c.queue_free()
+	_traffic(i)
+	world.refill(i)
 
-## Zug auf die Haltestelle i zufahren lassen
-func _view_sim(i: int) -> void:
-	var st: Dictionary = sim.stations[i]
-	sim.idx = i
-	sim._said = i
-	sim.served = false
-	sim.finished = false
-	sim.dwell = 0.0
-	sim.exchange = 0.0
-	sim.closing = 0.0
-	sim.emergency = false
-	sim.forced = false
-	sim.door = {"l": 0.0, "r": 0.0}
-	sim.door_cmd = {"l": false, "r": false}
-	sim.s = st.stop if i == 0 else maxf(st.stop - 420.0, sim.stations[i - 1].b + 2.0)
-	sim.v = 0.0 if i == 0 else 9.0
-	sim.handle = 0.0
-	sim.time = st.get("dep", sim.time + 60.0) - (30.0 if i == 0 else 75.0)
+## Ein Schritt im Rundgang: Zuege, Ein- und Aussteigen, Signale, Geraeusche
+func _walk_step(dt: float) -> void:
+	sim.time += dt
+	traffic.step(dt)
+	_show_trains(dt)
+	walk.update(dt, cam)
+	var pos := cam.global_position
+	var near: Dictionary = {}; var nd := 1e9
+	var busy := false
+	for x in traffic.trains:
+		if x.st == "gone": continue
+		var d := pos.distance_to(x.cars[0].global_position)
+		if d < nd: nd = d; near = x
+		var l := traffic.L(x)
+		if l.east and x.st == "dwell" and l.sts[x.k - 1].name == sim.stations[walk.i].name:
+			busy = true
+			var km: float = traffic.front(x)[1]
+			var doors := []
+			for i in 2:
+				for z in DT8Car.DOORS: doors.append(km - DT8Car.HALF - i * Sim.CAR_PITCH - z * (1.0 if i == 0 else -1.0))
+			if traffic.front(x)[0] == "S": world.board(dt, walk.i, doors, x.door > 0.9, 6)
+	_refill = 0.0 if busy else _refill + dt
+	if _refill > 14.0 and _refill - dt <= 14.0: world.refill(walk.i)
 	for g in sim.signals:
-		g.passed = g.s < sim.s
-		g.go = false
-		g.timer = -1.0
-		world.signal_changed(g)
-	_view_wait = 0.0
-
-func _view(dt: float) -> void:
-	var st: Dictionary = sim.stations[walk.i]
-	if sim.finished: _view_wait += dt
-	if sim.s > st.b + 420.0 or _view_wait > 45.0: _view_sim(walk.i)
-	var near := 1e9
-	for c in consist: near = minf(near, c.global_position.distance_to(cam.global_position))
-	for n in npcs:
-		if n.v > 0.5: near = minf(near, n.cars[0].global_position.distance_to(cam.global_position))
+		var go := false
+		for x in traffic.trains:
+			if x.st == "run" and traffic.L(x).east:
+				var f := traffic.front(x)
+				if f[0] == "S" and g.s - f[1] < 140.0 and g.s - f[1] > -traffic.length(x): go = true
+		if go != g.go:
+			g.go = go
+			world.signal_changed(g)
+	var tn := sim.in_tunnel(walk.u) and not walk.top
+	world.update(dt, pos, tn)
+	var ov := sim.v
+	sim.v = near.v if not near.is_empty() else 0.0
+	sim.cmd = clampf((sim.v - ov) / maxf(dt, 0.001), -1.1, 1.1)
+	sim.at_station = true
 	var bus := AudioServer.get_bus_index("Fahrzeug")
-	if bus >= 0: AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(opt.vol_train * clampf(14.0 / maxf(near, 1.0), 0.0, 1.0), 0.0001)))
+	if bus >= 0: AudioServer.set_bus_volume_db(bus, linear_to_db(maxf(opt.vol_train * clampf(14.0 / maxf(nd, 1.0), 0.0, 1.0), 0.0001)))
+	sound.update(dt, sim, 1.0, world.tun, world.rain != null, 0.0)
+
+## Zuege des Zugbetriebs zeigen, Anzeiger fortschreiben
+func _show_trains(dt: float) -> void:
+	world.others = []
+	var pos := cam.global_position
+	for x in traffic.trains:
+		if x.st == "gone":
+			for c in x.cars: c.visible = false
+			continue
+		var f: float = traffic.front(x)[1]; var r: float = traffic.tail(x)[1]
+		world.others.append([r - 12.0, f + 120.0] if f > r else [f - 120.0, r + 12.0])
+		if x.player: continue
+		var l := traffic.L(x)
+		var see: bool = l.path.pos(x.s).distance_to(pos) < 1500.0
+		for c in x.cars: c.visible = see
+		if not see: continue
+		_place(x.cars, l.path, x.s)
+		if x.shown != x.dest:
+			x.shown = x.dest
+			for c in x.cars: c.set_dest(x.dest)
+		x.cars[0].set_lights(true, 0.0, false)
+		x.cars[1].set_lights(false, 0.0, true)
+		for i in 2:
+			var sd: float = (1.0 if x.side == "r" else -1.0) * (1.0 if i == 0 else -1.0)
+			x.cars[i].set_door(sd, x.door)
+			x.cars[i].set_door(-sd, 0.0)
+	_zt += dt
+	if _zt > 0.5:
+		_zt = 0.0
+		for z in world.halts.zza:
+			if z.pos.distance_to(pos) < 240.0 or z.txt == "": world.halts.zza_set(z, traffic.board_text(z.name, z.east, z.tr))
+		if walk: traffic.fill(traffic.loc(traffic.legs.E1, sim.stations[walk.i].stop)[1])
 
 func _train(units: int, d: String, num: int, fancy: bool) -> Array[DT8Car]:
 	var r: Array[DT8Car] = []
@@ -225,9 +340,13 @@ func _place(cars: Array[DT8Car], p: TrackPath, s: float) -> void:
 		var r := f.cross(Vector3.UP).normalized()
 		cars[i].transform = Transform3D(Basis(r, r.cross(f), -f), (a + b) * 0.5)
 
+func _result() -> Array:
+	var q := sim.stats
+	if q.stops == 0: return []
+	return ["Punkte: %d" % sim.score, "Halte: %d  ·  mittlere Abweichung %.1f m" % [q.stops, q.dev / maxf(q.stops, 1)], "Wenden: %d  ·  Fahrgäste: %d  ·  Zu schnell: %d s" % [legs_done, sim.pax_total, int(q.speeding)]]
+
 func stop_game(result := []) -> void:
 	running = false
-	_ending = false
 	AudioServer.set_bus_mute(0, false)
 	hud.queue_free()
 	game.queue_free()
@@ -244,16 +363,29 @@ func _process(dt: float) -> void:
 	hud.paused = paused
 	hud.auto = auto
 	if paused: return
+	if walk:
+		_walk_step(dt)
+		return
 	if auto: sim.autopilot(dt)
 	else: _handle(dt)
 	var s0 := sim.s
-	for i in 4: sim.step(dt / 4.0)
-	if walk: _view(dt)
-	elif sim.finished and not _ending: _end()
+	var cur := sim
+	for i in 4:
+		if sim == cur: sim.step(dt / 4.0)
 	if not running: return
-	for c in consist: c.roll((sim.s - s0) * (1.0 if consist.find(c) % 2 == 0 else -1.0))
-	_npc(dt)
+	if sim == cur:
+		for c in consist: c.roll((sim.s - s0) * (1.0 if consist.find(c) % 2 == 0 else -1.0))
+	if sound.voice.playing or not sound.queue.is_empty(): sim.hold_doors()
+	_sync_me()
+	traffic.step(dt)
 	refresh(dt)
+	_show_trains(dt)
+
+func _sync_me() -> void:
+	me.s = sim.s
+	me.v = sim.v
+	me.k = mini(sim.idx + (1 if sim.served else 0), sim.n_real)
+	me.st = "dwell" if sim.at_station else "run"
 
 func refresh(dt: float) -> void:
 	_place(consist, sim.path, sim.s)
@@ -273,7 +405,6 @@ func refresh(dt: float) -> void:
 	if sim.at_station or sim.door.l + sim.door.r > 0.0: world.board(dt, sim.idx, doors, sim.door.l + sim.door.r > 0.9, out_n)
 	_camera(dt)
 	var cs := cam.global_position
-	if walk: tunnel = sim.in_tunnel(walk.u) and not walk.top
 	world.update(dt, cs, tunnel)
 	var k := absf(sim.path.dir(sim.s - 5.0).signed_angle_to(sim.path.dir(sim.s + 5.0), Vector3.UP)) / 10.0
 	sound.update(dt, sim, 1.0 if cam_mode in [1, 3] else 0.0, world.tun, world.rain != null, k)
@@ -341,7 +472,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_ESCAPE:
 			if paused:
 				_set_pause(false)
-				stop_game()
+				stop_game(_result())
 			elif hud.show_help: _toggle_help()
 			else: _set_pause(true)
 			return
@@ -390,11 +521,22 @@ func _cam(i: int) -> void:
 func _on_event(k: String, d: Variant) -> void:
 	match k:
 		"announce":
-			if not walk: sound.announce(d)
+			sound.announce(d)
 		"closing":
 			sound.one("door_beep", -9)
 		"opening", "door_move": sound.one("door_move", -5)
 		"signal": world.signal_changed(d)
+		"abstellung":
+			sound.announce("abstellung")
+			me.dest = "Nicht einsteigen"
+			for c in consist: c.set_dest(me.dest)
+		"melody": sound.announce("melodie")
+		"turn": _turn.call_deferred()
+		"leg_end":
+			legs_done += 1
+			if args.has("exit") and legs_done >= int(args.get("legs", "1")):
+				print("FAHRT BEENDET  Punkte %d  Halte %d  Ansagen %d  Fahrgaeste %d  Fahrten %d" % [sim.score, sim.stats.stops, sound.last_played.size(), sim.pax_total, legs_done])
+				get_tree().quit()
 		"msg":
 			hud.say(d)
 			sound.one("warn", -10)
@@ -403,141 +545,8 @@ func _on_event(k: String, d: Variant) -> void:
 		"emergency": sound.one("magnet", -4)
 		"released": sound.one("brake_rel", -8)
 
-var _ending := false
-func _end() -> void:
-	_ending = true
-	hud.say("Fahrt beendet")
-	var g := game
-	await get_tree().create_timer(6.0).timeout
-	for i in 40:       # Endansage ausreden lassen
-		if game != g or not running or not (sound.voice.playing or not sound.queue.is_empty()): break
-		await get_tree().create_timer(1.0).timeout
-	if not running or game != g: return       # inzwischen beendet oder neu gestartet
-	_ending = false
-	var st := sim.stats
-	if args.has("exit"):
-		print("FAHRT BEENDET  Punkte %d  Halte %d  Ansagen %d  Fahrgaeste %d" % [sim.score, st.stops, sound.last_played.size(), sim.pax_total])
-		get_tree().quit()
-		return
-	stop_game(["Punkte: %d" % sim.score, "Halte: %d  ·  mittlere Abweichung %.1f m" % [st.stops, st.dev / maxf(st.stops, 1)],
-		"Ankunft: %s" % ("pünktlich" if st.late < 40 else "+%d min" % int(ceil(st.late / 60.0))), "Fahrgäste: %d  ·  Zu schnell: %d s" % [sim.pax_total, int(st.speeding)]])
-
-# ---------------------------------------------------------------- Gegenzuege
-## U6 auf dem Gegengleis, U16 ab/bis Giebel Gleis 3, U13 ab/bis Wendegleis Pfostenwäldle
-func _npc_setup() -> void:
-	npcs = []
-	var d := "w" if sim.east else "e"
-	var main: Array = route["west" if sim.east else "east"].stations
-	for k in ["U6", "U6", "U16", "U13"]:
-		var br: Dictionary = {} if k == "U6" or not route.has("branches") else route.branches[k.to_lower() + d]
-		if k != "U6" and br.is_empty(): continue
-		var n := {"kind": k, "path": world._opp if br.is_empty() else TrackPath.new(br), "sts": main if br.is_empty() else br.stations, "s": 0.0, "v": 0.0, "wait": 0.0, "k": 0, "off": 0.0, "parked": false}
-		var dest: String = {"U6": "U6 Gerlingen" if sim.east else "U6 Feuerbach Bf", "U16": "U16 Giebel" if sim.east else "U16 Fellbach", "U13": "U13 Pfostenwäldle" if sim.east else "U13 Hedelfingen"}[k]
-		n.cars = _train(1, dest, 3021 + npcs.size() * 14, false)
-		if br.is_empty(): n.s = 1500.0 if npcs.is_empty() else 5600.0
-		else:
-			var last: Dictionary = n.sts[-1 if sim.east else 1]      # gemeinsamer Halt -> Versatz zur Hauptstrecke
-			var ref: Dictionary = n.sts[0 if sim.east else 1]
-			for q in main:
-				if q.name == ref.name: n.off = q.stop - ref.stop
-			n.parked = true
-			n.s = last.stop if sim.east else (n.sts[0].stop if k == "U16" else 45.0)
-			n.side = n.path.length - 95.0 if k == "U16" and sim.east else n.path.length - 185.0 if sim.east else 150.0
-		npcs.append(n)
-		_npc_station(n)
-
-func _npc_station(n: Dictionary) -> void:
-	n.k = 0
-	while n.k < n.sts.size() and n.sts[n.k].stop < n.s - 0.5: n.k += 1
-
-## Darf der abgestellte Zug losfahren bzw. neu eingesetzt werden?
-func _npc_go(n: Dictionary) -> bool:
-	if walk: return true
-	var km := sim.s if sim.east else sim.path.length - sim.s
-	if sim.east: return km > (2600.0 if n.kind == "U16" else 6700.0)
-	return km < (1830.0 if n.kind == "U16" else 7000.0)
-
-## Weichenstrasse frei? (U13 kreuzt das Gleis nach Feuerbach, U16 das nach Gerlingen)
-func _npc_clear(n: Dictionary) -> bool:
-	var km := sim.s if sim.east else sim.path.length - sim.s
-	if n.kind == "U13" and sim.east: return km < 5450.0 or km - sim.length() > 5870.0
-	if n.kind == "U16" and not sim.east: return km < 1830.0 or km > 2500.0
-	return true
-
-func _on_main(n: Dictionary) -> bool: return not n.has("side") or (n.s < n.side if sim.east else n.s > n.side)
-
-func _view_npc(n: Dictionary, first: bool) -> void:
-	var name: String = sim.stations[walk.i].name
-	for q in n.sts:
-		if q.name == name:
-			n.s = maxf(q.stop - (260.0 if first else 620.0) - 420.0 * npcs.find(n), 45.0)
-			n.v = 10.0
-			n.wait = 0.0
-			n.parked = false
-			_npc_station(n)
-			return
-
-func _npc(dt: float) -> void:
-	world.others = []
-	for n in npcs:
-		if walk:       # Pendelverkehr rund um die betrachtete Haltestelle
-			var at := -1.0
-			for q in n.sts:
-				if q.name == sim.stations[walk.i].name: at = q.stop
-			if at >= 0.0 and (n.s > at + 520.0 or n.parked and n.wait <= 0.0): _view_npc(n, false)
-		if n.parked:
-			n.wait = maxf(n.wait - dt, 0.0)
-			if not walk and _npc_go(n) and (sim.east or n.k < n.sts.size()):       # am Ziel Feuerbach stehen bleiben
-				if sim.east:
-					n.s = 45.0
-					n.k = 0
-					n.wait = 5.0
-					n.parked = false
-				elif n.kind == "U16" or n.kind == "U13":
-					n.parked = not _npc_clear(n)
-					n.wait = 0.0
-					if n.kind == "U16": n.k = 1
-		elif n.wait > 0.0: n.wait -= dt
-		elif n.k == 0 or _npc_clear(n) or n.v > 0.5 or not (n.sts[n.k - 1].name in ["Feuerbach Pfostenwäldle", "Giebel"]):
-			var t := 14.0 if _on_main(n) else 6.5
-			if n.k < n.sts.size(): t = minf(t, sqrt(2.0 * 0.8 * maxf(0.0, n.sts[n.k].stop - n.s)))
-			if sim.east and n.has("side") and n.s < n.side: t = minf(t, sqrt(6.5 * 6.5 + 1.6 * (n.side - n.s)))
-			for x in npcs:      # Abstand zum vorausfahrenden Zug
-				var d: float = x.s + x.off - n.s - n.off
-				if x != n and d > 0.0 and d < 300.0 and _on_main(x) and _on_main(n): t = minf(t, sqrt(1.6 * maxf(0.0, d - 62.0)))
-			n.v = move_toward(n.v, t, dt * 1.0)
-			n.s += n.v * dt
-			if n.k < n.sts.size() and n.sts[n.k].stop - n.s < 0.2:
-				n.wait = 18.0
-				n.v = 0.0
-				n.s = n.sts[n.k].stop + 0.3
-				n.k += 1
-				if n.k >= n.sts.size():       # am Linienende
-					if n.kind == "U6":
-						if not walk:
-							n.s = 45.0
-							n.k = 0
-							n.wait = 5.0
-						else: n.parked = true
-					else:
-						n.parked = true
-						n.wait = 21.0
-		_place(n.cars, n.path, n.s)
-		n.cars[0].set_lights(true, 0.0, false)
-		n.cars[1].set_lights(false, 0.0, true)
-		var sd: String = n.sts[n.k - 1].side if n.k > 0 else ""
-		var side: float = 1.0 if sd == "r" else -1.0
-		var o := clampf(minf(18.0 - n.wait, n.wait - 1.0) / 1.5, 0.0, 1.0) if n.wait > 0.0 and n.wait < 18.0 and sd != "" else 0.0
-		n.cars[0].set_door(side, o)
-		n.cars[1].set_door(-side, o)
-		var km: float = n.s + n.off
-		world.others.append(world._opp.length - km if sim.east else km)
-
 # ---------------------------------------------------------------- Kameras
 func _camera(dt: float) -> void:
-	if walk:
-		walk.update(dt, cam)
-		return
 	var c := consist[0]
 	cam.fov = fov
 	_shake += sim.v * dt
@@ -588,10 +597,9 @@ func _shots() -> void:
 				walk.pitch = float(a[4]) if a.size() > 4 else -0.03
 				walk.y = float(a[5]) if a.size() > 5 else 0.96
 			walk.visible = not args.has("nohud")
-			sim.s += float(args.get("fwd", "0"))
+			for z in int(float(args.get("fwd", "0")) * 10.0): traffic.step(0.1)
 			for z in 3:
-				_npc(0.03)
-				refresh(0.03)
+				_walk_step(0.03)
 				await get_tree().process_frame
 			await RenderingServer.frame_post_draw
 			print("km ", q, "  Draws ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
@@ -618,8 +626,10 @@ func _shots() -> void:
 		hud.visible = not args.has("nohud")
 		world.tun = 1.0 if sim.in_tunnel(sim.s - 3.0) else 0.0
 		for k in 3:
-			_npc(0.03)
+			_sync_me()
+			traffic.step(0.03)
 			refresh(0.03)
+			_show_trains(0.03)
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		print("km ", a[0], "  Draws ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), "  Prim ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))

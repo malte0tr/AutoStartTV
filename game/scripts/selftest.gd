@@ -3,10 +3,11 @@ class_name SelfTest extends RefCounted
 
 static func run(route: Dictionary) -> int:
 	var err := 0
-	for east in [true, false]:
-		for units in [1, 2]:
+	for leg: String in ["", "-", "E1", "E2", "W1", "W2"]:       # Stammstrecke und die vier Fahrwege mit Weichen
+		var east: bool = leg == "" or leg.begins_with("E")
+		for units in ([1, 2] if leg.length() < 2 else [2]):
 			var sim := Sim.new()
-			sim.setup(route, east, units, 50000.0)
+			sim.setup(route, east, units, 50000.0, leg.trim_prefix("-"))
 			var said := []
 			var bad := []
 			sim.event.connect(func(k: String, d: Variant) -> void:
@@ -27,10 +28,10 @@ static func run(route: Dictionary) -> int:
 				if not ResourceLoader.exists("res://audio/%s.wav" % q): miss.append("DATEI " + q)
 				if not texts.has(q): miss.append("TEXT " + q)
 			for i in sim.stations.size():       # "links aussteigen" genau dort, wo der Bahnsteig links liegt
-				if i == sim.stations.size() - 1: continue       # Endhalt hat eigenen Text
+				if i == sim.stations.size() - 1 or i == 0 and leg.length() == 2: continue       # Endhalt hat eigenen Text
 				if (sim.stations[i].side == "l") != (texts[sim.announcement(i)] as String).contains("links aussteigen"): miss.append("SEITE " + sim.stations[i].name)
 			var ok: bool = sim.finished and miss.is_empty() and bad.is_empty() and sim.stats.stops == 14
-			print("%s %d Einheit(en): %s  Zeit %d:%02d  Halte %d  Abw. %.2f m  vmax %d  Punkte %d  spaet %d s  Fehler %s %s" % ["Ost " if east else "West", units, "OK" if ok else "FEHLER", int(t) / 60, int(t) % 60, sim.stats.stops, sim.stats.dev / 14.0, int(vmax), sim.score, int(sim.stats.late), miss, bad])
+			print("%s %d Einheit(en): %s  Zeit %d:%02d  Halte %d  Abw. %.2f m  vmax %d  Punkte %d  spaet %d s  Fehler %s %s" % ["%-4s" % (leg if leg.length() == 2 else "Ost" if east else "West"), units, "OK" if ok else "FEHLER", int(t) / 60, int(t) % 60, sim.stats.stops, sim.stats.dev / 14.0, int(vmax), sim.score, int(sim.stats.late), miss, bad])
 			if not ok:
 				err = 1
 				print("   steht bei s=%.1f idx=%d v=%.2f" % [sim.s, sim.idx, sim.v])
@@ -78,5 +79,28 @@ static func run(route: Dictionary) -> int:
 	err |= chk.call("Standorte der Stadtbahn-Schilder", pos_ok)
 	var en: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/ansagen.json"))
 	err |= chk.call("Englische Ansagen Feuerbach Bahnhof", Sim.ENGLISH.values().all(func(k: String) -> bool: return en.has(k) and ResourceLoader.exists("res://audio/%s.wav" % k)))
+	err |= chk.call("Zugbetrieb 25 min ohne Beruehrung, Gerlingen abwechselnd Gleis 1 und 2", _traffic(route))
 	print("SELBSTTEST ", "BESTANDEN" if err == 0 else "FEHLGESCHLAGEN")
 	return err
+
+static func _traffic(route: Dictionary) -> bool:
+	var T := Traffic.new(route)
+	T.setup()
+	var seq := []
+	var st := {}
+	for i in 15000:
+		T.step(0.1)
+		for x in T.trains:
+			if x.st == "dwell" and st.get(x.id, "") != "dwell" and T.L(x).sts[x.k - 1].name == "Gerlingen": seq.append(x.leg)
+			st[x.id] = x.st
+		if i % 10: continue
+		var pts := []
+		for x in T.trains:
+			if x.st != "gone":
+				for c in [9.2, 28.4]: pts.append([x.id, T.L(x).path.pos(x.s - c)])
+		for a in pts.size():
+			for b in range(a + 1, pts.size()):
+				if pts[a][0] != pts[b][0] and (pts[a][1] as Vector3).distance_to(pts[b][1]) < 2.8: return false
+	for i in seq.size() - 1:
+		if seq[i] == seq[i + 1]: return false
+	return seq.size() >= 2

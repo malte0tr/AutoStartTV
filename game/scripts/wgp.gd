@@ -232,13 +232,16 @@ func _furniture(st: Dictionary) -> void:
 		for v in [7820.0, 7884.0]: h._board(v, X(s, 4.86), st.name, false)
 		h._board(7858.0, X(s, 5.6), st.name)
 		var c := 7846.5; var qz := X(s, 3.9)
+		var ls := []
 		for f in [-1.0, 1.0]:
 			var n := Node3D.new()
 			n.transform = p.xf(c, qz, 0.0)
 			w.add_child(n)
 			# +z zeigt gegen die Fahrtrichtung Ost
 			h._lab(n, Vector3(-0.3 * f, 3.31, -0.11 * f), PI if f > 0 else 0.0, "U6  " + ("Flughafen/Messe" if s > 0 else "Gerlingen"), 0.26, 1.7, Color(1.0, 0.62, 0.1), true)
+			ls.append(n.get_child(0))
 			h._hands(n, Vector3(0.96 * f, 3.31, -0.115 * f), PI if f > 0 else 0.0, 0.2, 0.012)
+		h.zza_add(ls, s > 0.0, P(c, qz, 3.3) + o, 0.26, 1.7)
 	h._board(7843.6, 8.47, st.name, false)
 
 func _light() -> void:

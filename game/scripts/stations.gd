@@ -12,10 +12,9 @@ var tun: Array
 var wgp: WGP
 var built := {}       # eigens nachgebaute Haltestellen: Name -> Bau
 var _east: TrackPath
-var _gieb: Giebel
-const SHELTER := {"Giebel": [[1846.5], [1838.5, 1803.5]], "Feuerbach Pfostenwäldle": [[5876.5, 5914.5], [6006.5, 6044.0]]}
+const SHELTER := {"Feuerbach Pfostenwäldle": [[5876.5, 5914.5], [6006.5, 6044.0]]}
 
-func zones(name: String) -> Array: return _gieb.zones() if name == "Giebel" and _gieb else built[name].zones() if built.has(name) and built[name].has_method("zones") else []
+func zones(name: String) -> Array: return built[name].zones() if built.has(name) and built[name].has_method("zones") else []
 
 ## Weltpunkt -> (Gleis-km, quer), gesucht um km u0
 func uq(t: TrackPath, pt: Vector3, u0: float, span: float) -> Vector2:
@@ -65,7 +64,8 @@ func _extras() -> void:
 		n.rotation.y = x[3]
 		n.visibility_range_end = 400.0
 		w.add_child(n)
-	_gieb = Giebel.new(self, p)
+var zza := []         # Zugzielanzeiger: {labels, name, east, tr, pos, txt, h, w}
+var cur := ""         # Haltestelle, die gerade gebaut wird
 var clocks := []      # [Stunden-, Minutenzeiger]
 var m := {}
 var _rail := []; var _lamp := []; var _wall := []; var _can := []; var _ycol := []
@@ -264,12 +264,16 @@ func build(d: String, path: TrackPath, stations: Array, tunnels: Array) -> void:
 	if dn == "east":
 		_extras()
 		for st in stations:
+			cur = st.name
 			match st.name:
+				"Gerlingen Siedlung": built[st.name] = Siedlung.new(self, p, st)
+				"Giebel": built[st.name] = Giebel.new(self, p, st)
 				"Gerlingen": built[st.name] = Gerlingen.new(self, p, st)
 				"Weilimdorf Löwen-Markt": built[st.name] = Loewenmarkt.new(self, p, st, ends)
 				"Föhrich": built[st.name] = Foehrich.new(self, p, st, ends)
 				"Rastatter Straße": built[st.name] = Rastatter.new(self, p, st)
 	for st in stations:
+		cur = st.name
 		var sg := 1.0 if st.side == "r" else -1.0
 		var far: float = 1.42 + st.far
 		var nm: String = st.name
@@ -299,6 +303,7 @@ func build(d: String, path: TrackPath, stations: Array, tunnels: Array) -> void:
 			if sg < 0: t.basis = t.basis.rotated(Vector3.UP, PI)
 			_lamp.append(t)
 			u += 14.0
+		if not wgp or nm != "Wilhelm-Geiger-Platz": _zza(lerpf(st.a, st.b, 0.56), sg * (far - 0.75), dn == "east")
 		if bf:
 			u = st.a + 14.0
 			while u < st.b - 12.0:
@@ -321,6 +326,30 @@ func build(d: String, path: TrackPath, stations: Array, tunnels: Array) -> void:
 				b.box(w._std(Color(cols[i]), 0.7), Vector3(-0.06, 1.5, -1.3), Vector3(0.06, 2.7, 1.3))
 				_node(st.a + 8.0 + i * 13.0, sg * (far - 0.2), b)
 	if dn == "west": _flush()
+
+func zza_add(labels: Array, east: bool, pos: Vector3, h: float, mw: float, tr := 0) -> void:
+	zza.append({"labels": labels, "name": cur, "east": east, "tr": tr, "pos": pos, "txt": "", "h": h, "w": mw})
+
+func zza_set(z: Dictionary, t: String) -> void:
+	if z.txt == t: return
+	z.txt = t
+	var fw := UI.font(700).get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 72).x
+	for l: Label3D in z.labels:
+		l.text = t
+		l.pixel_size = minf(z.h / 72.0, z.w / maxf(fw, 1.0))
+
+## Anzeiger am Mast fuer gewoehnliche Haltestellen
+func _zza(u: float, q: float, east: bool) -> void:
+	var b := MB.new()
+	b.box(m.dark, Vector3(-0.07, 0, -0.07), Vector3(0.07, 3.5, 0.07))
+	b.box(m.dark, Vector3(-1.05, 2.55, -0.12), Vector3(1.05, 3.1, 0.12))
+	b.box(m.black, Vector3(-0.98, 2.6, -0.126), Vector3(0.98, 3.05, 0.126))
+	var n := _node(u, q, b)
+	var ls := []
+	for f in [1.0, -1.0]:
+		_lab(n, Vector3(0, 2.83, 0.135 * f), 0.0 if f > 0 else PI, "U6", 0.24, 1.8, Color(1.0, 0.62, 0.1), true)
+		ls.append(n.get_child(n.get_child_count() - 1))
+	zza_add(ls, east, n.position, 0.24, 1.8)
 
 func _bench(u: float, q: float) -> void:
 	var b := MB.new()

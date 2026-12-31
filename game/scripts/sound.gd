@@ -89,6 +89,20 @@ func announce(k: String) -> void:
 	last_played.append(k)
 	if not voice.playing: _next()
 
+## Durchsage am Bahnsteig, leiser mit der Entfernung (m)
+func far(k: String, d: float) -> void:
+	if d > 130.0: return
+	var p := AudioStreamPlayer.new()
+	p.stream = _stream(k)
+	p.volume_db = linear_to_db(clampf(18.0 / maxf(d, 18.0), 0.05, 1.0))
+	p.bus = "Ansagen"
+	add_child(p)
+	p.finished.connect(p.queue_free)
+	p.play()
+	if d < 70.0 and texts.has(k):
+		speaking.emit(texts[k])
+		p.finished.connect(func() -> void: speaking.emit(""))
+
 func _stream(k: String) -> AudioStream:
 	if FileAccess.file_exists(OWN + k + ".ogg"):
 		var o := AudioStreamOggVorbis.load_from_file(OWN + k + ".ogg")

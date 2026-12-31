@@ -51,16 +51,26 @@ var finished := false
 var score := 1000
 var log: Array = []
 var stats := {"stops": 0, "dev": 0.0, "speeding": 0.0, "late": 0.0, "harsh": 0}
+var leg := ""                     # Fahrweg aus route.legs, "" = Stammstrecke
+var turns := false                # am Linienende wenden statt Fahrtende
+var n_real := 0                   # Zahl der Haltestellen ohne Wendeanlage
+var gate := Callable()            # Fahrstrassenfreigabe: gate.call(signal) -> bool
+var ann_t := 0.0                  # Restzeit der Durchsage vor dem Tuerschluss
+var _ann_max := 0.0
+var _beep := true
+var _ended := false
+var _turn_t := 0.0
 var _over_t := 0.0
 var _said := 0
 var _closed_for := 0.0
 var _harsh_cd := 0.0
 var _rng := RandomNumberGenerator.new()
 
-func setup(route: Dictionary, p_east: bool, p_units: int, start_time: float) -> void:
+func setup(route: Dictionary, p_east: bool, p_units: int, start_time: float, p_leg := "") -> void:
+	leg = p_leg
 	east = p_east
 	units = p_units
-	var d: Dictionary = route["east" if east else "west"]
+	var d: Dictionary = route["east" if east else "west"] if leg == "" else route.legs[leg]
 	path = TrackPath.new(d)
 	stations = d.stations.duplicate(true)
 	signals = d.signals.duplicate(true)
@@ -76,6 +86,10 @@ func setup(route: Dictionary, p_east: bool, p_units: int, start_time: float) -> 
 	for st in stations:
 		st.wait = _rng.randi_range(5, 24)
 	stations[-1].wait = 0
+	n_real = stations.size()
+	if turns and east:
+		var e: float = d.turn + 16.0 + length()
+		stations.append({"name": "Wendeanlage", "a": e - 14.0, "b": e + 14.0, "stop": e, "side": "r", "wait": 0, "far": 0.0, "roof": true, "turn": true})
 	s = stations[0].stop
 	for g in signals: g.passed = g.s < s
 	_timetable()
@@ -127,6 +141,11 @@ func _timetable() -> void:
 		t += 24.0
 		stations[k].dep = t
 
+func shift(dt: float) -> void:
+	for i in n_real:
+		stations[i].arr += dt
+		stations[i].dep += dt
+
 func points(n: int, why: String) -> void:
 	score = maxi(0, score + n)
 	log.append([time, n, why])
@@ -136,16 +155,27 @@ func points(n: int, why: String) -> void:
 func doors_closed() -> bool:
 	return door.l < 0.01 and door.r < 0.01 and not door_cmd.l and not door_cmd.r and closing <= 0.0
 
+func at_end() -> bool: return idx == n_real - 1
+
 func platform_ok() -> bool:
 	if v > 0.05: return false
 	var st: Dictionary = stations[idx]
+	if st.has("turn"): return false
 	return s <= st.b + 1.0 and s - length() >= st.a - 3.0
 
 func toggle_door(side: String) -> void:
 	if door_cmd[side]:
 		if closing <= 0.0:
-			closing = 2.2
-			event.emit("closing", side)
+			if turns and east and at_end() and ann_t > 0.0:
+				event.emit("msg", "Durchsage läuft noch")
+				return
+			if turns and east and at_end():      # Feuerbach: erst die Abfahrtsmelodie, dann der Warnton
+				closing = 9.2
+				_beep = false
+				event.emit("melody", null)
+			else:
+				closing = 2.2
+				event.emit("closing", side)
 		return
 	if closing > 0.0: return
 	if v > 0.05:
@@ -186,7 +216,7 @@ func _serve() -> void:
 		stats.late = late
 		if absf(late) < 40.0: points(15, "Pünktlich")
 		elif late > 120.0: points(-15, "Verspätung %d min" % int(late / 60.0))
-	var last := idx == stations.size() - 1
+	var last := at_end()
 	var out := pax if last else int(pax * _rng.randf_range(0.05, 0.25)) if idx > 0 else 0
 	var inn: int = st.wait
 	pax += inn - out
@@ -206,6 +236,9 @@ func step(dt: float) -> void:
 func _doors(dt: float) -> void:
 	if closing > 0.0:
 		closing -= dt
+		if not _beep and closing <= 2.2:
+			_beep = true
+			event.emit("closing", "")
 		if closing <= 0.0:
 			door_cmd.l = false
 			door_cmd.r = false
@@ -229,7 +262,7 @@ func _signals(dt: float) -> void:
 			if ready:
 				if g.timer < 0.0: g.timer = _rng.randf_range(1.0, 3.0) if g.exit else _rng.randf_range(0.5, 9.0)
 				g.timer -= dt
-				if g.timer <= 0.0:
+				if g.timer <= 0.0 and (not gate.is_valid() or gate.call(g)):
 					g.go = true
 					event.emit("signal", g)
 		if d < -0.5:
@@ -282,14 +315,29 @@ var cmd := 0.0
 
 func _stations(dt: float) -> void:
 	var st: Dictionary = stations[idx]
-	var last := idx == stations.size() - 1
+	var last := at_end()
 	at_station = platform_ok()
+	ann_t = maxf(0.0, ann_t - dt)
+	_ann_max -= dt
 	if at_station: dwell += dt
-	if last and served and exchange <= 0.0 and not finished and doors_closed():
-		finished = true
-		event.emit("finished", null)
+	if last and served and exchange <= 0.0 and not finished:
+		if not turns:
+			if doors_closed():
+				finished = true
+				event.emit("finished", null)
+		elif not _ended:
+			_ended = true
+			event.emit("leg_end", null)
+			if east:
+				ann_t = 7.0
+				_ann_max = 60.0
+				event.emit("abstellung", null)
+			else: event.emit("turn", null)      # Gerlingen: am Bahnsteig wenden, Tueren bleiben offen
+	if st.has("turn") and v < 0.05 and absf(s - st.stop) < 12.0 and _turn_t < 3.0:
+		_turn_t += dt
+		if _turn_t >= 3.0: event.emit("turn", null)
 	# Abfahrt bzw. Durchfahrt
-	if s > st.b + 12.0 and not last:
+	if s > st.b + 12.0 and idx < stations.size() - 1:
 		if not served:
 			points(-60, "Haltestelle %s ausgelassen" % st.name)
 			event.emit("msg", "Haltestelle %s ausgelassen!" % st.name)
@@ -300,12 +348,12 @@ func _stations(dt: float) -> void:
 		served = false
 		dwell = 0.0
 		st = stations[idx]
-	elif last and s > st.b + 12.0 and not finished:
+	elif last and not turns and s > st.b + 12.0 and not finished:
 		points(-60, "Endhalt überfahren")
 		finished = true
 		event.emit("finished", null)
 	# Eine Ansage je Halt, wie bei der SSB waehrend der Annaeherung
-	if idx > _said and not served and s > stations[idx - 1].b + 35.0 and st.stop - s < (640.0 if ENGLISH.has(announcement(idx)) else 340.0):
+	if idx > _said and idx > 0 and idx < n_real and not served and s > stations[idx - 1].b + 35.0 and st.stop - s < (640.0 if ENGLISH.has(announcement(idx)) else 340.0):
 		_said = idx
 		event.emit("announce", announcement(idx))
 
@@ -313,7 +361,7 @@ func _stations(dt: float) -> void:
 const ENGLISH := {"ans_end_feuerbach_bf": "en_end_feuerbach_bf", "ans_feuerbach_bf": "en_feuerbach_bf"}
 
 func announcement(i: int) -> String:
-	return ("ans_end_" if i == stations.size() - 1 else "ans_") + KEYS[stations[i].name]
+	return ("ans_end_" if i == n_real - 1 else "ans_") + KEYS[stations[i].name]
 
 func _rate(dt: float) -> void:
 	var over := v * 3.6 - limit_now()
@@ -340,8 +388,8 @@ func autopilot(_dt: float) -> void:
 		return
 	if not doors_closed():
 		handle = -1.0
-		var last := idx == stations.size() - 1
-		if door_cmd[st.side] and closing <= 0.0 and exchange <= 0.0 and (last or time >= st.dep - 5.0): toggle_door(st.side)
+		var last := at_end()
+		if door_cmd[st.side] and closing <= 0.0 and exchange <= 0.0 and ann_t <= 0.0 and (last or time >= st.dep - 5.0): toggle_door(st.side)
 		return
 	var target := limit_now() / 3.6 - 0.6
 	var b := 0.75
@@ -362,3 +410,16 @@ func autopilot(_dt: float) -> void:
 		need += 9.81 * path.grade(s) * 0.8
 		handle = clampf(need, -1.0, 1.0)
 		if v < 0.3 and stop > 0.4: handle = maxf(handle, 0.25)
+
+## Einfahrt Gerlingen: Fahrweg wechseln, der Weg bis zur Weiche ist derselbe
+func reroute(route: Dictionary, p_leg: String) -> void:
+	leg = p_leg
+	var d: Dictionary = route.legs[leg]
+	path = TrackPath.new(d)
+	limits = d.limits
+	tunnels = d.tunnel
+	for k in ["a", "b", "stop", "side"]: stations[n_real - 1][k] = d.stations[-1][k]
+
+## Solange noch gesprochen wird, Tuerschluss am Endhalt zurueckhalten (hoechstens 60 s)
+func hold_doors() -> void:
+	if _ann_max > 0.0 and ann_t > 0.0: ann_t = maxf(ann_t, 0.6)

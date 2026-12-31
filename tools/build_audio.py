@@ -54,7 +54,9 @@ ANS = {
  'end_gerlingen': [N('Endhaltestelle Gerlingen.', 'Endhaltestelle, Gerlingen.'), P('Zu den Linien 635 und 638 ' + U, 1.2)] + END,
  'end_feuerbach_bf': [N('Endhaltestelle Feuerbach Bahnhof.', 'Endhaltestelle, Feuerbach, Bahnhof.'), P('Zur S-Bahn und zu den Linien 53, 91, 501, 502, 503 und 504 ' + U, 1.0)] + END + [P('Zur Weiterfahrt in Richtung Stadtmitte nutzen Sie bitte die S-Bahnen.')],
  'verzoegerung': [N('Sehr geehrte Fahrgäste,', 'Sehr geehrte Fahrgäste.'), N('unsere Weiterfahrt verzögert sich um wenige Minuten.', 'Unsere Weiterfahrt verzögert sich um wenige Minuten.'), N('Wir bitten um Ihr Verständnis.')],
- 'zurueck': [N('Bitte zurückbleiben.')]}
+ 'zurueck': [N('Bitte zurückbleiben.')],
+ 'abstellung': [P('Bitte aussteigen,', .15), P('dieser Zug fährt in die Abstellung.')]}
+PLAIN = ('verzoegerung', 'zurueck', 'abstellung')
 # Englisch: eigene Stimme, laeuft im Spiel direkt nach der deutschen Ansage. Namen in englischer Lautumschrift
 EN_NAME = {'Feuerbach Bahnhof': 'Foyerbach Bahn-hohf', '53': 'fifty-three', '91': 'ninety-one', '501': 'five oh one', '502': 'five oh two', '503': 'five oh three', '504': 'five oh four'}
 EN_LINES = 'Please change here for S-Bahn trains and for lines 53, 91, 501, 502, 503 and 504.'
@@ -145,9 +147,23 @@ def speech(voice, asr=None, only=None):
     for k, parts in ANS.items():
         if only and k not in only: continue
         x = np.concatenate([np.concatenate([say(a), np.zeros(int(q * SR))]) for a, _, q in parts])
-        save(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k, np.tanh(x * .2), .9); print(k, round(len(x) / SR, 2), 's', flush=True)
-json.dump({(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k): ' '.join(b for _, b, _ in p) for k, p in ANS.items()} | {k: ' '.join(p) for k, p in EN.items()}, open(os.path.join(ROOT, 'data', 'ansagen.json'), 'w'), ensure_ascii=False, indent=1)
+        if k == 'abstellung': x = np.concatenate([jingle() * 4.2, x])
+        save(k if k in PLAIN else 'ans_' + k, np.tanh(x * .2), .9); print(k, round(len(x) / SR, 2), 's', flush=True)
+json.dump({(k if k in PLAIN else 'ans_' + k): ' '.join(b for _, b, _ in p) for k, p in ANS.items()} | {k: ' '.join(p) for k, p in EN.items()}, open(os.path.join(ROOT, 'data', 'ansagen.json'), 'w'), ensure_ascii=False, indent=1)
 
+# ---------------------------------------------------------------- Jingle und Abfahrtsmelodie (eigene Kompositionen)
+def bell(f, d, dec=3.2):        # weicher Glockenton
+    q = t(d); return sum(a * np.exp(-q * dec * r) * np.sin(TAU * f * h * q) for h, a, r in ((1, 1, 1), (2, .42, 1.5), (3, .16, 2.2), (4.02, .10, 3.4))) * np.minimum(1, q * 220)
+def tune(notes, beat, tail, dec=3.2):   # [(Schlag, MIDI-Ton, Lautstaerke)]
+    x = np.zeros(int((max(b for b, _, _ in notes) * beat + tail) * SR) + 2)
+    for b, m, a in notes: y = bell(440 * 2 ** ((m - 69) / 12), tail, dec) * a; i = int(b * beat * SR); x[i:i + len(y)] += y[:len(x) - i]
+    for d, g in ((.11, .28), (.23, .16)): k = int(d * SR); x[k:] += x[:-k] * g      # kleiner Raumklang
+    return x / np.abs(x).max()
+def jingle(): return tune([(0, 67, .8), (1, 72, .8), (2, 76, .85), (3, 79, .95), (4.5, 76, .6), (4.5, 84, .75), (4.5, 72, .5)], .19, 1.35, 2.6)
+def melody():
+    lead = [(0, 74), (.5, 78), (1, 81), (1.5, 86), (2.5, 85), (3, 81), (4, 79), (4.5, 83), (5, 86), (5.5, 88), (6.5, 86), (7, 83), (8, 81), (8.5, 78), (9, 81), (9.5, 85), (10, 88), (11, 86), (12, 90)]
+    bass = [(0, 50, 57), (2, 57, 61), (4, 55, 62), (6, 52, 59), (8, 50, 57), (10, 57, 64), (12, 62, 66)]
+    return tune([(b, m, .8) for b, m in lead] + [(b, m, .42) for b, *c in bass for m in c] + [(b + 1, c[1] + 12, .22) for b, *c in bass[:-1]], .42, 1.6, 2.3)
 # ---------------------------------------------------------------- Geraeusche
 def modes(d, fs, dec, amps):
     q = t(d); return sum(a * np.exp(-q * r) * np.sin(TAU * f * q + rng.uniform(0, 1)) for f, r, a in zip(fs, dec, amps))
@@ -196,7 +212,9 @@ def fx():
     save('crowd', loop(y), .4)
     save('click', modes(.08, (900, 2100, 3600), (70, 90, 120), (1, .7, .4)), .5)
     q = t(.55); save('warn', np.sin(TAU * 700 * q) * ((q * 5.4) % 1 < .55) * np.minimum(1, (.55 - q) * 40), .5)
+def tones(): save('melodie', melody(), .75)
 if __name__ == '__main__':      # build_audio.py [fx] [speech <stimme.onnx> [asr-ordner] [schluessel,...]] [speech_en <stimme.onnx>]
-    if len(sys.argv) < 2 or sys.argv[1] == 'fx': fx()
+    if len(sys.argv) < 2 or sys.argv[1] == 'fx': fx(); tones()
+    elif sys.argv[1] == 'tones': tones()
     elif sys.argv[1] == 'speech_en': speech_en(sys.argv[2])
     elif sys.argv[1] == 'speech': speech(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None, sys.argv[4].split(',') if len(sys.argv) > 4 else None)

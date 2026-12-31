@@ -23,6 +23,7 @@ var _title: Label
 var _sub: Label
 var _bar: HBoxContainer
 var _help: Label
+var _say: Label
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -54,6 +55,13 @@ func _ready() -> void:
 		var x := UI.button(_bar, e[0], e[1], 190, 40)
 		x.focus_mode = Control.FOCUS_NONE
 		x.add_theme_font_size_override("font_size", 16)
+	_say = UI.text(self, "", 20, Color.WHITE, 700)
+	_say.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_say.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_say.offset_top = -140
+	_say.offset_bottom = -108
+	_say.add_theme_stylebox_override("normal", UI.box(UI.LINE, 6, 16))
+	_say.visible = false
 	_help = UI.text(self, "W A S D gehen  ·  Umschalt schneller  ·  Maustaste halten oder ← → umsehen  ·  Mausrad Zoom  ·  F2 Anzeigen aus", 15, Color(0.9, 0.9, 0.92))
 	_help.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 	_help.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -61,6 +69,11 @@ func _ready() -> void:
 	_help.offset_bottom = -14
 	_help.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	_help.add_theme_constant_override("outline_size", 6)
+
+## Durchsage am Bahnsteig als Text einblenden
+func say(t: String) -> void:
+	_say.text = "♪  " + t
+	_say.visible = t != ""
 
 func step(d: int) -> void: go.emit(posmod(i + d, 15))
 
