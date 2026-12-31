@@ -85,6 +85,7 @@ func one(n: String, db := 0.0, pitch := 1.0) -> void:
 func announce(k: String) -> void:
 	if queue.has(k) or (voice.playing and not last_played.is_empty() and last_played[-1] == k): return
 	queue.append(k)
+	if Sim.ENGLISH.has(k): queue.append(Sim.ENGLISH[k])
 	last_played.append(k)
 	if not voice.playing: _next()
 

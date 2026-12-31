@@ -305,9 +305,12 @@ func _stations(dt: float) -> void:
 		finished = true
 		event.emit("finished", null)
 	# Eine Ansage je Halt, wie bei der SSB waehrend der Annaeherung
-	if idx > _said and not served and s > stations[idx - 1].b + 35.0 and st.stop - s < 340.0:
+	if idx > _said and not served and s > stations[idx - 1].b + 35.0 and st.stop - s < (640.0 if ENGLISH.has(announcement(idx)) else 340.0):
 		_said = idx
 		event.emit("announce", announcement(idx))
+
+## Ansagen, auf die eine englische folgt (dauern laenger, beginnen daher frueher)
+const ENGLISH := {"ans_end_feuerbach_bf": "en_end_feuerbach_bf", "ans_feuerbach_bf": "en_feuerbach_bf"}
 
 func announcement(i: int) -> String:
 	return ("ans_end_" if i == stations.size() - 1 else "ans_") + KEYS[stations[i].name]

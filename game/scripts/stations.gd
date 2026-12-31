@@ -9,6 +9,7 @@ var w: World
 var p: TrackPath
 var dn: String
 var tun: Array
+var wgp: WGP
 var clocks := []      # [Stunden-, Minutenzeiger]
 var m := {}
 var _rail := []; var _lamp := []; var _wall := []; var _can := []; var _ycol := []
@@ -17,7 +18,7 @@ func _init(world: World) -> void:
 	w = world
 	var n := w.night
 	m = {"post": w._std(Color("7d8488"), 0.5), "dark": w._std(Color("3d4347"), 0.55), "white": w._std(Color("e9ebea"), 0.5, n * 0.25), "blue": w._std(Color("0d439a"), 0.8, n * 0.6),
-		"board": w._std(Color("f2f2ee"), 0.8, n * 0.45), "orange": w._std(Color("d9541a"), 0.8, n * 0.3), "bin": w._std(Color("5b8fc4"), 0.7), "wood": w._std(Color("8a5a34"), 0.8), "yellow": w._std(Color("f0b400"), 0.5),
+		"board": w._std(Color("f2f2ee"), 0.8, n * 0.9), "orange": w._std(Color("d9541a"), 0.8, n * 0.3), "bin": w._std(Color("5b8fc4"), 0.7), "wood": w._std(Color("8a5a34"), 0.8), "yellow": w._std(Color("f0b400"), 0.5),
 		"steel": w._std(Color("a8aeb0"), 0.35), "conc": w._std(Color("a5a298"), 0.95), "corr": w._std(Color("a39c8c"), 0.6), "stripe": w._std(Color("d9d64a"), 0.6, 0.1), "black": w._std(Color("1c1e20"), 0.6)}
 	var g := StandardMaterial3D.new()
 	g.albedo_color = Color(0.62, 0.78, 0.80, 0.30)
@@ -73,32 +74,59 @@ func _lab(n: Node3D, pos: Vector3, yaw: float, t: String, h: float, maxw: float,
 	l.visibility_range_end = 160.0
 	n.add_child(l)
 
-## Schild "U Stadtbahn" mit Haltestellenname und Linien, quer zum Gleis, von beiden Seiten lesbar
+const NO_SIGN := ["Gerlingen", "Weilimdorf Löwen-Markt", "Föhrich", "Wilhelm-Geiger-Platz"]
+const VIA := {"Flughafen/Messe": "über Hauptbahnhof - Degerloch", "Hedelfingen": "über Bad Cannstatt", "Fellbach": "über Bad Cannstatt", "Gerlingen": "über Weilimdorf", "Giebel": "über Weilimdorf", "Pfostenwäldle": "über Feuerbach"}
+
+## Standort des Stadtbahn-Schilds in Fahrtrichtung der jeweiligen Seite; < 0 = Haltestelle ohne Schild
+static func sign_pos(st: Dictionary, east: bool) -> float:
+	if st.name in NO_SIGN: return -1.0
+	var end := true                                    # in der Regel das Bahnsteigende in Fahrtrichtung
+	if st.name == "Gerlingen Siedlung": end = east     # beide am Ende Richtung Stuttgart
+	if st.name == "Giebel": end = not east             # beide am Ende Richtung Gerlingen
+	return st.b - 1.6 if end else st.a + 1.6
+
+## Schild "U Stadtbahn" am Leuchtenmast wie am Olgaeck: Name, Tarifzone, Linien mit Ziel; von beiden Seiten lesbar
 func _sign(u: float, q: float, name: String, east: bool) -> void:
 	var rows := lines(name, east)
 	var b := MB.new()
-	var bot := 2.62 - 0.17 * rows.size()
-	b.cyl(m.post, Vector3(0.6, 0, 0), Vector3(0.6, 3.75, 0), 0.05, 8, false)
-	b.box(m.post, Vector3(0.5, 3.3, -0.015), Vector3(0.6, 3.34, 0.015))
-	b.box(m.blue, Vector3(-0.5, 2.98, -0.04), Vector3(0.5, 3.7, 0.04))
-	b.box(m.board, Vector3(-0.5, bot, -0.04), Vector3(0.5, 2.98, 0.04))
-	b.box(m.orange, Vector3(-0.5, 2.67, -0.043), Vector3(0.5, 2.75, 0.043))
-	for i in rows.size():
-		var y := 2.57 - i * 0.17
+	var W := 0.56; var RH := 0.165
+	var bot := 2.86 - 0.17 - RH * (rows.size() + 1)
+	b.cyl(m.post, Vector3(0.67, 0, 0), Vector3(0.67, 4.15, 0), 0.055, 12, false)
+	b.cyl(m.steel, Vector3(0.62, 4.27, 0), Vector3(0.12, 4.33, 0), 0.17, 16)       # Leuchtenkopf
+	b.cyl(w.lampmat, Vector3(0.40, 4.16, 0), Vector3(0.40, 4.13, 0), 0.15, 16)
+	b.bar(m.post, Vector3(0.67, 4.1, 0), Vector3(0.6, 4.28, 0), 0.05)
+	for y in [bot + 0.12, 3.66]:       # Rohrschellen
+		b.cyl(m.steel, Vector3(0.67, y - 0.05, 0), Vector3(0.67, y + 0.05, 0), 0.068, 12)
+		b.box(m.steel, Vector3(W, y - 0.05, -0.02), Vector3(0.67, y + 0.05, 0.02))
+	b.box(m.post, Vector3(-W - 0.015, bot - 0.015, -0.045), Vector3(W + 0.015, 3.80, 0.045))
+	b.box(m.blue, Vector3(-W, 3.05, -0.05), Vector3(W, 3.785, 0.05))
+	b.box(m.board, Vector3(-W, 2.875, -0.05), Vector3(W, 3.04, 0.05))
+	b.box(m.board, Vector3(-W, 2.70, -0.05), Vector3(W, 2.86, 0.05))
+	for f in [-1.0, 1.0]:
+		var z0 := minf(0.0, 0.053 * f); var z1 := maxf(0.0, 0.053 * f)
+		b.box(m.orange, Vector3(minf(-0.31 * f, W * f), 2.70, z0), Vector3(maxf(-0.31 * f, W * f), 2.86, z1))
+	for i in rows.size() + 1:
+		var y := 2.69 - i * RH
+		b.box(m.board, Vector3(-W, y - RH + 0.01, -0.05), Vector3(W, y, 0.05))
+		if i == rows.size(): continue
 		for f in [-1.0, 1.0]:
-			var x0: float = -0.46 * f
-			b.box(w._std(COL[rows[i][0]], 0.8, w.night * 0.6), Vector3(minf(x0, x0 + 0.26 * f), y - 0.065, minf(0, f * 0.046)), Vector3(maxf(x0, x0 + 0.26 * f), y + 0.065, maxf(0, f * 0.046)))
+			b.box(w._std(COL[rows[i][0]], 0.8, w.night * 0.6), Vector3(minf(-W * f, -0.33 * f), y - RH + 0.01, minf(0.0, 0.053 * f)), Vector3(maxf(-W * f, -0.33 * f), y, maxf(0.0, 0.053 * f)))
 	var n := _node(u, q, b)
 	for f in [1.0, -1.0]:
 		var yaw := 0.0 if f > 0 else PI
-		var z: float = 0.05 * f
-		_lab(n, Vector3(0, 3.42, z), yaw, "U", 0.62, 0.6, Color.WHITE, true)
-		_lab(n, Vector3(0, 3.07, z), yaw, "Stadtbahn", 0.15, 0.8, Color.WHITE, true)
-		_lab(n, Vector3(0, 2.86, z), yaw, name, 0.17, 0.92, Color(0.05, 0.05, 0.06), true)
+		var z: float = 0.056 * f
+		_lab(n, Vector3(0, 3.475, z), yaw, "U", 0.66, 0.7, Color.WHITE, true)
+		_lab(n, Vector3(0, 3.115, z), yaw, "STADTBAHN", 0.13, 0.76, Color.WHITE, true)
+		_lab(n, Vector3(0, 2.955, z), yaw, name.trim_prefix("Feuerbach ") if name.length() > 20 else name, 0.165, 1.04, Color(0.05, 0.05, 0.06), true)
+		_lab(n, Vector3(-0.435 * f, 2.78, z), yaw, "vvs", 0.12, 0.2, Color("d9541a"), true)
+		_lab(n, Vector3(-0.27 * f, 2.78, z), yaw, "Tarifzone " + ("2" if name.begins_with("Gerlingen") or name == "Breitwiesen" else "1"), 0.10, 0.6, Color.WHITE, true, HORIZONTAL_ALIGNMENT_LEFT)
 		for i in rows.size():
-			var y := 2.57 - i * 0.17
-			_lab(n, Vector3(-0.33 * f, y, z * 1.05), yaw, rows[i][0], 0.13, 0.22, Color.WHITE, true)
-			_lab(n, Vector3(-0.16 * f, y, z), yaw, rows[i][1], 0.13, 0.62, Color(0.08, 0.08, 0.1), false, HORIZONTAL_ALIGNMENT_LEFT)
+			var y := 2.69 - (i + 0.5) * RH
+			_lab(n, Vector3(-0.445 * f, y, z), yaw, "U " + rows[i][0].substr(1) if rows[i][0].length() < 3 else rows[i][0], 0.145, 0.2, Color.WHITE, true)
+			var via: String = VIA.get(rows[i][1], "")
+			if rows[i][1] == "Gerlingen" and name in ["Gerlingen Siedlung", "Breitwiesen", "Giebel"]: via = ""
+			_lab(n, Vector3(-0.27 * f, y + (0.032 if via else 0.0), z), yaw, rows[i][1], 0.085, 0.8, Color(0.08, 0.08, 0.1), true, HORIZONTAL_ALIGNMENT_LEFT)
+			if via: _lab(n, Vector3(-0.27 * f, y - 0.040, z), yaw, via, 0.075, 0.8, Color(0.12, 0.12, 0.14), false, HORIZONTAL_ALIGNMENT_LEFT)
 
 func _board(u: float, q: float, name: String, posts := true) -> void:
 	var b := MB.new()
@@ -183,8 +211,11 @@ func build(d: String, path: TrackPath, stations: Array, tunnels: Array) -> void:
 			if dn == "east": _gerlingen(st, sg)
 			continue
 		var back := sg * (far - 0.45)
-		_sign(st.a + 2.2, sg * (far - 1.15), nm, dn == "east")
-		_sign(st.b - 2.2, sg * (far - 1.15), nm, dn == "east")
+		var su := sign_pos(st, dn == "east")
+		if su >= 0.0: _sign(su, sg * (far - 1.15), nm, dn == "east")
+		if nm == "Wilhelm-Geiger-Platz" and w.route.has("wgp"):
+			if dn == "east": wgp = WGP.new(self, p, w.route.wgp, st)
+			continue
 		if not st.roof:       # Tunnelbahnhof
 			for k in 4: _board(lerpf(st.a + 11.0, st.b - 11.0, k / 3.0), sg * (far - 0.12), nm, false)
 			_ceiling(st, sg)
@@ -277,8 +308,6 @@ func _gerlingen(st: Dictionary, sg: float) -> void:
 		if _in(u) and k % 2 == 1 or w.night > 0.2: _omni(n, 3.1)
 		u += 9.0
 		k += 1
-	_sign(st.a + 1.6, mid - sg * 0.9, st.name, true)
-	_sign(st.b - 1.6, mid - sg * 0.9, st.name, true)
 	for z in [0.22, 0.5, 0.78]: _board(lerpf(st.a, st.b, z), mid, st.name)
 	_clock(st.a + 27.0, mid)
 	# Glasdach ueber dem offenen Teil: geneigte Scheiben auf Rohrrahmen

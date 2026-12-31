@@ -49,6 +49,14 @@ for nm, ps, pn in ST:
     if ps['side'] == 'r': ER[m] = PO + PW + .1
     m = mask(pn['a'] - 3, pn['b'] + 3, 'N')
     if pn['side'] == 'r': EL[m] = gap[m] - PO - PW - .1
+# Wilhelm-Geiger-Platz: breitere Halle mit offenem Lichthof (Lage von Treppen, Aufzuegen, Daechern aus OSM)
+WQ = 12.; WA, WB = 7836., 7880.; hall = mask(WA, WB); ER[hall] = WQ; EL[hall] = -WQ
+wq = np.linspace(0, math.pi / 2, 9)        # geschwungene Deckenkante: aussen bei km 7,851, zum Gleis hin bis 7,861
+wsq = [(7838., -WQ), (7838., WQ), (7851., WQ)] + [(7851 + 10 * math.sin(t), WQ - 7.5 * (1 - math.cos(t))) for t in wq[1:]] + [(7861 - 4 * (1 - math.cos(t)), 0 - WQ * math.sin(t)) for t in wq[1:]]
+def wpt(s_, q): i = min(max(s_ / STEP, 0), n - 1); I_ = np.arange(n); return tuple(float(np.interp(i, I_, S.P[:, k]) + np.interp(i, I_, S.N[:, k]) * q) for k in (0, 1))
+wsq = [w for a, b in zip(wsq, wsq[1:] + wsq[:1]) for w in [tuple(np.array(a) + (np.array(b) - np.array(a)) * t) for t in np.linspace(0, 1, max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 2) + 1))[:-1]]]
+WELL = Polygon([wpt(*w) for w in wsq]); wh = lambda s_: float(np.interp(s_ / STEP, np.arange(n), S.h))
+assert WELL.is_valid
 tun, bri = S.tunnel.copy(), S.bridge.copy()
 short = np.zeros(n, bool)
 for a, b in runs(bri):
@@ -138,7 +146,24 @@ for T in (S, N):
 TOP = 5.75
 for a, b in runs(tun):
     I = np.arange(a, b + 1)
-    sweep('tunnel', I, [(EL, -.75), (EL, TOP), (ER, TOP), (ER, -.75)], (.5, .49, .47))
+    tc = (.5, .49, .47); h0, h1 = np.flatnonzero(hall)[[0, -1]]
+    if not a < h0 < b: sweep('tunnel', I, [(EL, -.75), (EL, TOP), (ER, TOP), (ER, -.75)], tc); continue
+    for J in (np.arange(a, h0 + 1), np.arange(h1, b + 1)): sweep('tunnel', J, [(EL, -.75), (EL, TOP), (ER, TOP), (ER, -.75)], tc)
+    J = np.arange(h0, h1 + 1)
+    for q in (EL, ER): sweep('tunnel', J, [(q, -.75), (q, TOP)], tc)
+    for q0, q1 in ((PO + PW - .02, ER), (EL, gap - PO - PW + .02)): sweep('platform', J, [(q0, PH), (q1, PH)], (.70, .69, .66))
+    ce = Polygon([wpt(s_, WQ) for s_ in np.arange(h0, h1 + 1) * STEP] + [wpt(s_, -WQ) for s_ in np.arange(h0, h1 + 1)[::-1] * STEP]).difference(WELL)      # Decke mit Ausschnitt
+    for g in getattr(ce, 'geoms', [ce]):
+        c = np.array(shapely.segmentize(g, 2.).exterior.coords)[:-1]; s_ = np.array([S.line.project(Point(q)) for q in c]); t = earcut.triangulate_float64(c, np.array([len(c)], np.uint32)).reshape(-1, 3)
+        M('vcol', *c[0], 256).add(np.column_stack([c[:, 0], [wh(q) + TOP for q in s_], c[:, 1]]), (0, -1, 0), (0, 0), (.66, .645, .61), t)
+    # Deckenstirn bis zum Platz und Pflasterrand, der die Gelaendekante deckt
+    c = np.array(WELL.exterior.coords); s_ = np.array([S.line.project(Point(q)) for q in c]); gy = ground(c[:, 0], c[:, 1])[0]; mid = np.array(WELL.centroid.coords[0])
+    for k in range(len(c) - 1):
+        e = c[k + 1] - c[k]; nr = np.array([e[1], -e[0]]) / (np.hypot(*e) + 1e-9); nr *= np.sign(nr @ (mid - c[k])); lo = [wh(q) + (PH if abs(abs(w) - WQ) < .3 else TOP) for q, w in ((s_[k], ((c[k] - S.P[int(s_[k] / STEP)]) @ S.N[int(s_[k] / STEP)])), (s_[k + 1], ((c[k + 1] - S.P[int(s_[k + 1] / STEP)]) @ S.N[int(s_[k + 1] / STEP)])))]
+        lo = [max(lo)] * 2
+        M('concrete', *c[0], 256).quad((c[k, 0], lo[0], c[k, 1]), (c[k + 1, 0], lo[1], c[k + 1, 1]), (c[k + 1, 0], gy[k + 1] + .18, c[k + 1, 1]), (c[k, 0], gy[k] + .18, c[k, 1]), (nr[0], 0, nr[1]), (.74, .73, .69), ((k * 2, 0), (k * 2 + 2, 0), (k * 2 + 2, 1.4), (k * 2, 1.4)))
+    ring = shapely.segmentize(WELL.buffer(3.1, join_style='mitre'), 2.); rc = [np.array(ring.exterior.coords)[:-1], np.array(WELL.exterior.coords)[:-1]]; V = np.concatenate(rc); t = earcut.triangulate_float64(V, np.array([len(rc[0]), len(V)], np.uint32)).reshape(-1, 3)
+    M('platform', *V[0], 256).add(np.column_stack([V[:, 0], ground(V[:, 0], V[:, 1])[0] + np.r_[np.full(len(rc[0]), .02), np.full(len(rc[1]), .18)], V[:, 1]]), (0, 1, 0), (0, 0), (.66, .64, .60), t)
 # Bruecken
 for a, b in runs(bri):
     I = np.arange(max(a - 2, 0), b + 3)
@@ -337,6 +362,8 @@ def terrain(x0, z0, size, res, tx, tz):
     j, i = np.meshgrid(np.arange(m - 1), np.arange(m - 1), indexing='ij'); a = (j * m + i).ravel()
     f = np.concatenate([np.column_stack([a, a + 1, a + m]), np.column_stack([a + 1, a + m + 1, a + m])]); zf = Zn.ravel()[f]
     f = f[~((zf == 1).any(1) & (zf == 2).any(1))]
+    if WELL.intersects(box(x0, z0, x0 + size, z0 + size)):
+        tp = np.stack([X, Z], -1).reshape(-1, 2)[f]; f = f[~np.array([WELL.intersects(Polygon(q)) for q in tp])]
     ms = meshes.setdefault((f'ground_{tx}_{tz}', int(x0), int(z0), int(size)), Mesh()); ms.add(V, nr.reshape(-1, 3), uv, (1, 1, 1), f)
     for e in (np.arange(m), np.arange(m) + m * (m - 1), np.arange(m) * m, np.arange(m) * m + m - 1):     # Schuerzen gegen Spalten
         lo = V[e].copy(); lo[:, 1] -= 2.5 if res < 5 else 9; k = np.arange(m - 1)
@@ -357,7 +384,7 @@ for g, f in blds:
         rc = np.array(g.minimum_rotated_rectangle.exterior.coords)[:4]; e_ = [(rc[k], rc[(k + 1) % 4]) for k in range(4)]; e_ = sorted(e_, key=lambda q: -np.hypot(*(q[1] - q[0])))[:2]
         a, b = min(e_, key=lambda q: S.line.distance(Point((q[0] + q[1]) / 2))); nv = (a + b) / 2 - np.array(g.centroid.coords[0]); nv /= np.hypot(*nv)
         landmark = dict(x=round(float((a + b)[0] / 2), 2), z=round(float((a + b)[1] / 2), 2), y=round(float(ground(rc[:, 0], rc[:, 1])[0].min()), 2), yaw=round(math.atan2(nv[0], nv[1]), 4), len=round(float(np.hypot(*(b - a))), 1), dep=round(float(g.area / np.hypot(*(b - a))) + 1, 1)); print('Bahnhof', landmark); continue
-    if g.intersects(openline): continue
+    if g.intersects(openline) or g.intersects(WELL): continue
     g = g.simplify(.4); A = g.area
     if A < 9 or g.geom_type != 'Polygon': continue
     cl = f['class']; st_ = f['subtype']; c = g.centroid
@@ -415,7 +442,7 @@ for x, z, sc in cand:
     k = (int(x // 3), int(z // 3))
     if k in seen or not free(x, z): continue
     seen.add(k); h = float(ground([x], [z])[0][0]); dd, i = kS.query((x, z))
-    if dd < 8 and not tun[i]: continue
+    if dd < 8 and not tun[i] or WELL.distance(Point(x, z)) < 3.5: continue
     inst['tree_b' if rng.random() < .2 else 'tree_a'].append((x, h - .15, z, sc * rng.uniform(.75, 1.25), rng.uniform(0, 6.28)))
 for T in (S, N):
     for u in np.arange(.3, T.L, .65):
@@ -480,7 +507,7 @@ def direction(T, rev, idx_p):
         if not any(abs(g['s'] - q['b'] - 1.5) < 30 for g in sig): sig.append(dict(s=q['b'] + 1.5, a=0, b=0, exit=True))
     sig.sort(key=lambda g: g['s'])
     return dict(p=np.column_stack([P[:, 0], H, P[:, 1]]).round(3).ravel().tolist(), s=s.round(3).tolist(), length=float(L), tunnel=[[float(s[a]), float(s[b])] for a, b in runs(tn)], limits=lim, stations=st, signals=sig, xs=[round(f(float(to_T(c[0]))), 1) for c in cross])
-data = dict(east=direction(S, False, 1), west=direction(N, True, 2), portals=portals, landmark=landmark)
+data = dict(east=direction(S, False, 1), west=direction(N, True, 2), portals=portals, landmark=landmark, wgp=dict(a=WA, b=WB, q=WQ, gap=round(float(gap[hall].mean()), 2), rim=np.column_stack([np.array(WELL.exterior.coords)[:, 0], ground(*np.array(WELL.exterior.coords).T)[0] + .18, np.array(WELL.exterior.coords)[:, 1]]).round(2).ravel().tolist()))
 ways = []
 for r in roads:
     if r['c'] in ('primary', 'secondary', 'tertiary', 'residential', 'unclassified') and not r['b'] and not r['t'] and r['g'].distance(S.line) < 160 and r['g'].length > 60:

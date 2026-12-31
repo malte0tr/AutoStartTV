@@ -55,6 +55,22 @@ ANS = {
  'end_feuerbach_bf': [N('Endhaltestelle Feuerbach Bahnhof.', 'Endhaltestelle, Feuerbach, Bahnhof.'), P('Zur S-Bahn und zu den Linien 53, 91, 501, 502, 503 und 504 ' + U, 1.0)] + END + [P('Zur Weiterfahrt in Richtung Stadtmitte nutzen Sie bitte die S-Bahnen.')],
  'verzoegerung': [N('Sehr geehrte Fahrgäste,', 'Sehr geehrte Fahrgäste.'), N('unsere Weiterfahrt verzögert sich um wenige Minuten.', 'Unsere Weiterfahrt verzögert sich um wenige Minuten.'), N('Wir bitten um Ihr Verständnis.')],
  'zurueck': [N('Bitte zurückbleiben.')]}
+# Englisch: eigene Stimme, laeuft im Spiel direkt nach der deutschen Ansage. Namen in englischer Lautumschrift
+EN_NAME = {'Feuerbach Bahnhof': 'Foyerbach Bahn-hohf', '53': 'fifty-three', '91': 'ninety-one', '501': 'five oh one', '502': 'five oh two', '503': 'five oh three', '504': 'five oh four'}
+EN_LINES = 'Please change here for S-Bahn trains and for lines 53, 91, 501, 502, 503 and 504.'
+EN = {
+ 'en_feuerbach_bf': ['This is Feuerbach Bahnhof.', EN_LINES],
+ 'en_end_feuerbach_bf': ['This is Feuerbach Bahnhof, the final stop.', EN_LINES, 'All passengers, please leave the train. This service terminates here.', 'To continue towards the city centre, please use the S-Bahn.']}
+def speech_en(voice):
+    from piper import PiperVoice, SynthesisConfig
+    v = PiperVoice.load(voice); assert v.config.sample_rate == SR
+    for k, parts in EN.items():
+        x = [np.zeros(int(.6 * SR))]
+        for a in parts:
+            for b in sorted(EN_NAME, key=len, reverse=True): a = a.replace(b, EN_NAME[b])
+            y = np.concatenate([q.audio_float_array for q in v.synthesize(a, SynthesisConfig(length_scale=1.1, noise_scale=.5, noise_w_scale=.6))])
+            y = bp(y, 85, 7600, 1); x += [y / np.sqrt(np.mean(y[np.abs(y) > .05 * np.abs(y).max()] ** 2)), np.zeros(int(.45 * SR))]
+        x = np.concatenate(x); save(k, np.tanh(x * .2), .9); print(k, round(len(x) / SR, 2), 's', flush=True)
 def speech(voice, asr=None, only=None):
     """Je Textteil mehrere Sprechproben. Mit asr (Ordner sherpa-onnx-whisper-small) gewinnt die am besten
     erkannte Probe, sonst die mittlere Laenge."""
@@ -130,7 +146,7 @@ def speech(voice, asr=None, only=None):
         if only and k not in only: continue
         x = np.concatenate([np.concatenate([say(a), np.zeros(int(q * SR))]) for a, _, q in parts])
         save(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k, np.tanh(x * .2), .9); print(k, round(len(x) / SR, 2), 's', flush=True)
-json.dump({(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k): ' '.join(b for _, b, _ in p) for k, p in ANS.items()}, open(os.path.join(ROOT, 'data', 'ansagen.json'), 'w'), ensure_ascii=False, indent=1)
+json.dump({(k if k in ('verzoegerung', 'zurueck') else 'ans_' + k): ' '.join(b for _, b, _ in p) for k, p in ANS.items()} | {k: ' '.join(p) for k, p in EN.items()}, open(os.path.join(ROOT, 'data', 'ansagen.json'), 'w'), ensure_ascii=False, indent=1)
 
 # ---------------------------------------------------------------- Geraeusche
 def modes(d, fs, dec, amps):
@@ -180,6 +196,7 @@ def fx():
     save('crowd', loop(y), .4)
     save('click', modes(.08, (900, 2100, 3600), (70, 90, 120), (1, .7, .4)), .5)
     q = t(.55); save('warn', np.sin(TAU * 700 * q) * ((q * 5.4) % 1 < .55) * np.minimum(1, (.55 - q) * 40), .5)
-if __name__ == '__main__':      # build_audio.py [fx] [speech <stimme.onnx> [asr-ordner] [schluessel,...]]
+if __name__ == '__main__':      # build_audio.py [fx] [speech <stimme.onnx> [asr-ordner] [schluessel,...]] [speech_en <stimme.onnx>]
     if len(sys.argv) < 2 or sys.argv[1] == 'fx': fx()
+    elif sys.argv[1] == 'speech_en': speech_en(sys.argv[2])
     elif sys.argv[1] == 'speech': speech(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None, sys.argv[4].split(',') if len(sys.argv) > 4 else None)

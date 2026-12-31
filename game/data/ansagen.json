@@ -17,5 +17,7 @@
  "ans_end_gerlingen": "Endhaltestelle Gerlingen. Zu den Linien 635 und 638 bitte umsteigen. Bitte aussteigen. Diese Fahrt endet hier.",
  "ans_end_feuerbach_bf": "Endhaltestelle Feuerbach Bahnhof. Zur S-Bahn und zu den Linien 53, 91, 501, 502, 503 und 504 bitte umsteigen. Bitte aussteigen. Diese Fahrt endet hier. Zur Weiterfahrt in Richtung Stadtmitte nutzen Sie bitte die S-Bahnen.",
  "verzoegerung": "Sehr geehrte Fahrgäste, unsere Weiterfahrt verzögert sich um wenige Minuten. Wir bitten um Ihr Verständnis.",
- "zurueck": "Bitte zurückbleiben."
+ "zurueck": "Bitte zurückbleiben.",
+ "en_feuerbach_bf": "This is Feuerbach Bahnhof. Please change here for S-Bahn trains and for lines 53, 91, 501, 502, 503 and 504.",
+ "en_end_feuerbach_bf": "This is Feuerbach Bahnhof, the final stop. Please change here for S-Bahn trains and for lines 53, 91, 501, 502, 503 and 504. All passengers, please leave the train. This service terminates here. To continue towards the city centre, please use the S-Bahn."
 }

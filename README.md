@@ -7,7 +7,7 @@ Fahrzeug **DT 8.4**, für Fedora Linux (x86_64). Kein offizielles Produkt der St
 
 ### Installieren
 
-    sudo dnf install ./u6-stadtbahnsimulator-1.2.0-1.x86_64.rpm
+    sudo dnf install ./u6-stadtbahnsimulator-1.3.0-1.x86_64.rpm
     u6-stadtbahnsimulator
 
 Bitte `dnf` verwenden: Das Paket ist nicht signiert, neuere Fedora-Versionen lehnen es mit `rpm -i` ab.
@@ -53,9 +53,11 @@ und lässt sich in Google Earth öffnen, um die Lage mit dem Luftbild zu verglei
 Tunneltiefen, Fahrzeugmasse, Beschleunigungen, Fassaden und Aussehen des Führerstands.
 Bei Breitwiesen, Sportpark Feuerbach und Gerlingen fehlen Bahnsteige in den Kartendaten; ihre Lage folgt den Haltepunkten.
 Fahrzeug, Innenraum, Haltestellen und das Empfangsgebäude Feuerbach sind nach Fotos frei nachgebaut; die Fotos selbst sind nicht enthalten.
-Auf den Stadtbahn-Schildern angenommen: U13 ab Pfostenwäldle (Richtung Hedelfingen), U16 ab Giebel (Richtung Fellbach) und die genauen Farbtöne.
+Auf den Stadtbahn-Schildern angenommen: U13 ab Pfostenwäldle (Richtung Hedelfingen), U16 ab Giebel (Richtung Fellbach) die Tarifzonen, die Zwischenziele
+(„über …“) und die genauen Farbtöne. Am Wilhelm-Geiger-Platz stammt die Lage von Treppe, Aufzügen und Dächern aus OpenStreetMap, die Maße sind geschätzt.
 
-Die Ansagen folgen dem Aufbau der SSB-Ansagen (Name, Umstieg, „Bitte links aussteigen“ nur bei Ausstieg links, eigene Texte an beiden Endhaltestellen), gesprochen von
+Die Ansagen folgen dem Aufbau der SSB-Ansagen (Name, Umstieg, „Bitte links aussteigen“ nur bei Ausstieg links, eigene Texte an beiden Endhaltestellen,
+am Feuerbach Bahnhof zusätzlich auf Englisch), gesprochen von
 einer freien Computerstimme, nicht von der Originalstimme. Alle Geräusche sind synthetisch. Eigene Aufnahmen, an denen man die Rechte hat,
 ersetzen einzelne Ansagen, wenn sie als `ans_<halt>.ogg` oder `.wav` in `~/.local/share/u6-stadtbahnsimulator/ansagen/` liegen;
 die Schlüssel stehen in `game/data/ansagen.json`.
@@ -69,7 +71,7 @@ die Schlüssel stehen in `game/data/ansagen.json`.
 |---|---|
 | `geodata/` | Kartenausschnitt und Höhenkacheln |
 | `tools/` | Trassierung, Weltgenerator, Audioerzeugung, Build |
-| `game/` | Godot-4.5-Projekt (`scripts/sim.gd` Fahrdynamik, `dt8.gd` Fahrzeugmodell, `world.gd` Umgebung, `stations.gd` Haltestellen) |
+| `game/` | Godot-4.5-Projekt (`scripts/sim.gd` Fahrdynamik, `dt8.gd` Fahrzeugmodell, `world.gd` Umgebung, `stations.gd` und `wgp.gd` Haltestellen) |
 | `packaging/` | RPM-Spec, Startmenüeintrag, Lizenzen |
 
 `u6-stadtbahnsimulator --headless -- --selftest` fährt beide Richtungen im Zeitraffer ab und prüft Halte, Ansagen und

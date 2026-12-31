@@ -339,6 +339,9 @@ func _end() -> void:
 	hud.say("Fahrt beendet")
 	var g := game
 	await get_tree().create_timer(6.0).timeout
+	for i in 40:       # Endansage ausreden lassen
+		if game != g or not running or not (sound.voice.playing or not sound.queue.is_empty()): break
+		await get_tree().create_timer(1.0).timeout
 	if not running or game != g: return       # inzwischen beendet oder neu gestartet
 	_ending = false
 	var st := sim.stats

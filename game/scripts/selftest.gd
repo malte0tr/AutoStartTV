@@ -67,5 +67,16 @@ static func run(route: Dictionary) -> int:
 	err |= chk.call("Beschaedigte Belegung faellt auf Voreinstellung zurueck", Keys.map.power == KEY_W)
 	err |= chk.call("Schriften werden geteilt (Grafikspeicher)", UI.font(700) == UI.font(700))
 	err |= chk.call("Linien am Schild Feuerbach Bahnhof", Stations.lines("Feuerbach Bahnhof", true).size() == 3 and Stations.lines("Gerlingen", true).size() == 1)
+	# Stadtbahn-Schilder: Standort (0 = Bahnsteiganfang, 1 = Ende in Fahrtrichtung, - = keins)
+	var want := {"Gerlingen": "--", "Gerlingen Siedlung": "10", "Giebel": "01", "Weilimdorf Löwen-Markt": "--", "Föhrich": "--", "Wilhelm-Geiger-Platz": "--"}
+	var pos_ok := true
+	for d in ["east", "west"]:
+		for q in route[d].stations:
+			var x := Stations.sign_pos(q, d == "east")
+			var got := "-" if x < 0.0 else "1" if x > (q.a + q.b) / 2.0 else "0"
+			if got != (want.get(q.name, "11") as String)[0 if d == "east" else 1]: pos_ok = false
+	err |= chk.call("Standorte der Stadtbahn-Schilder", pos_ok)
+	var en: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/ansagen.json"))
+	err |= chk.call("Englische Ansagen Feuerbach Bahnhof", Sim.ENGLISH.values().all(func(k: String) -> bool: return en.has(k) and ResourceLoader.exists("res://audio/%s.wav" % k)))
 	print("SELBSTTEST ", "BESTANDEN" if err == 0 else "FEHLGESCHLAGEN")
 	return err

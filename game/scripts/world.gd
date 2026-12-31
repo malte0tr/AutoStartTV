@@ -109,9 +109,12 @@ func update(dt: float, cam: Vector3, tunnel: bool) -> void:
 	_t += dt
 	halts.tick(sim.time)
 	tun = move_toward(tun, 1.0 if tunnel else 0.0, dt * 1.6)
-	env.ambient_light_energy = lerpf(day_ambient, 0.42, tun)
-	sun.light_energy = day_sun * (1.0 - tun)
-	sun.visible = tun < 0.99
+	var dark := tun        # im Lichthof Wilhelm-Geiger-Platz faellt Tageslicht herein
+	var hall := 1.0 - smoothstep(28.0, 60.0, cam.distance_to(halts.wgp.o)) if halts.wgp else 0.0
+	dark *= 1.0 - (0.9 if sun.shadow_enabled else 0.3) * hall
+	env.ambient_light_energy = lerpf(day_ambient, lerpf(0.42, 0.42 + 0.5 * (1.0 - night), hall), tun)
+	sun.light_energy = day_sun * (1.0 - dark)
+	sun.visible = dark < 0.99
 	if rain:
 		rain.global_position = cam + Vector3(0, 11, 0)
 		rain.emitting = not tunnel

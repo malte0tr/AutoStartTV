@@ -8,6 +8,7 @@ einzelne Gebäude aus Microsoft ML Buildings (ODbL). <https://www.openstreetmap.
 und weiteren Quellen: <https://github.com/tilezen/joerd/blob/master/docs/attribution.md>
 
 **Ansagestimme**: Piper-Stimme „Kerstin (low)“, Datensatz CC0. <https://github.com/rhasspy/dataset-voice-kerstin>
+**Englische Ansagen**: Piper-Stimme „ljspeech (medium)“, Datensatz gemeinfrei (public domain). <https://keithito.com/LJ-Speech-Dataset/>
 
 **Geräusche und Vegetationstexturen**: vollständig selbst berechnet (`tools/build_audio.py`, `tools/make_textures.py`).
 Fremde Tonaufnahmen, etwa von SSB-Ansagen, sind nicht enthalten.
