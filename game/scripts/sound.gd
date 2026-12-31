@@ -123,7 +123,10 @@ func _next() -> void:
 
 func _level(n: String, lin: float, dt: float, speed := 5.0) -> void:
 	vol[n] = lerpf(vol[n], lin, 1.0 - exp(-dt * speed))
-	loops[n].volume_db = linear_to_db(clampf(vol[n], 0.0001, 1.2))
+	var p: AudioStreamPlayer = loops[n]
+	var quiet: bool = vol[n] < 0.0008 and lin < 0.0008       # Unhoerbares gar nicht erst mischen, spart am Handy Strom
+	if p.stream_paused != quiet: p.stream_paused = quiet
+	if not quiet: p.volume_db = linear_to_db(clampf(vol[n], 0.0001, 1.2))
 
 ## outside: 0 = im Fahrzeug, 1 = Aussenkamera; tunnel 0..1; curve = Kruemmung 1/m
 func update(dt: float, sim: Sim, outside: float, tunnel: float, raining: bool, curve: float) -> void:
@@ -136,6 +139,9 @@ func update(dt: float, sim: Sim, outside: float, tunnel: float, raining: bool, c
 	_lp["Fahrzeug"].cutoff_hz = lerpf(_lp["Fahrzeug"].cutoff_hz, lerpf(2600.0, 13000.0, outside), 1.0 - exp(-dt * 6.0))
 	_lp["Umgebung"].cutoff_hz = lerpf(_lp["Umgebung"].cutoff_hz, lerpf(850.0, 14000.0, open), 1.0 - exp(-dt * 4.0))
 	_rev.wet = lerpf(_rev.wet, 0.32 * tunnel, 1.0 - exp(-dt * 3.0))
+	var hall := _rev.wet > 0.002
+	var bus := AudioServer.get_bus_index("Fahrzeug")
+	if AudioServer.is_bus_effect_enabled(bus, 1) != hall: AudioServer.set_bus_effect_enabled(bus, 1, hall)
 	# Motor: drei Lagen, Grundton steigt mit der Drehzahl
 	var f := 28.0 + v * 46.0                      # Hz
 	var load_ := clampf(absf(sim.cmd) / 1.1, 0.0, 1.0) if v > 0.03 or sim.cmd > 0.05 else 0.0

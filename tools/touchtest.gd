@@ -113,6 +113,12 @@ func _initialize() -> void:
 	await tap(mid("more")); await tap(mid("bare")); chk("Anzeigen aus", m.hud.bare and not m.hud.pad.item("camera").show)
 	await tap(mid("bare")); chk("Anzeigen an", not m.hud.bare and m.hud.pad.item("camera").show)
 	m.sim.v = 12.0; await tap(mid("horn")); await tap(mid("emergency")); chk("Gefahrenbremsung", m.sim.emergency)
+	# --- unhoerbare Geraeusche ruhen, hoerbare laufen
+	var lp: Dictionary = m.sound.loops
+	for k in 90: m.sim.v = 14.0; m.sound.update(1.0 / 30.0, m.sim, 0.0, 0.0, false, 0.0)
+	chk("Rollgeraeusch laeuft, Regen und Tunnel ruhen", not lp.roll.stream_paused and lp.roll.playing and lp.rain.stream_paused and lp.tunnel.stream_paused)
+	for k in 90: m.sim.v = 14.0; m.sound.update(1.0 / 30.0, m.sim, 0.0, 1.0, true, 0.0)
+	chk("im Tunnel mit Hall", not lp.tunnel.stream_paused and AudioServer.is_bus_effect_enabled(AudioServer.get_bus_index("Fahrzeug"), 1))
 	# --- Selbstregelung der Bildqualitaet
 	m.opt.fps = 1; m._quality(0)
 	for k in 700: m._regulate(1.0 / 60.0)
@@ -121,8 +127,8 @@ func _initialize() -> void:
 	chk("20 Bilder/s: sparsamste Stufe, 30 Bilder/s", m._q == 4 and Engine.max_fps == 30 and root.scaling_3d_scale < 0.7 and m.cam.far < 1000.0)
 	m._quality(0); chk("zurueck auf Stufe 0", m._q == 0 and Engine.max_fps == 60)
 	# --- Pause
-	await down(2, z); await tap(mid("pause")); await wait(3); chk("Pause", m.paused and m.hud._pause.visible and m.hud.pad.fingers.is_empty())
-	await up(2, z); await gui("Weiter", m.hud); await wait(2); chk("Weiter", not m.paused)
+	await down(2, z); await tap(mid("pause")); await wait(3); chk("Pause", m.paused and Engine.max_fps == 20 and m.hud._pause.visible and m.hud.pad.fingers.is_empty())
+	await up(2, z); await gui("Weiter", m.hud); await wait(2); chk("Weiter", not m.paused and Engine.max_fps == 60)
 	m.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST); await wait(2); chk("Zurueck-Geste haelt an", m.paused)
 	m.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST); await wait(2); chk("Zurueck-Geste laeuft weiter", not m.paused)
 	m.notification(MainLoop.NOTIFICATION_APPLICATION_PAUSED); await wait(3); chk("App im Hintergrund haelt an", m.paused)

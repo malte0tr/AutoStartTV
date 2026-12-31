@@ -128,9 +128,38 @@ func _start_clicked(at := -1) -> void:
 		t.call()
 		pb.value += 1
 		await get_tree().process_frame
-	for k in 3: await get_tree().process_frame       # erste Bilder hinter dem Ladebild: Shader uebersetzen
+	await _warm()
 	bg.queue_free()
 	_loading = false
+
+## Hinter dem Ladebild einmal durch typische Ansichten schauen: Shader, Texturen und Schriften liegen
+## danach bereit, und die Fahrt stockt nicht, wenn es zum ersten Mal aus dem Tunnel geht
+func _warm() -> void:
+	for k in 2: await get_tree().process_frame
+	if not running or DisplayServer.get_name() == "headless": return
+	running = false
+	var s0 := sim.s
+	var u := {}
+	for q in sim.stations: u[q.name] = q.stop
+	for v in [["Gerlingen Siedlung", 330.0, 0], ["Gerlingen Siedlung", 330.0, 1], ["Gerlingen Siedlung", 40.0, 2], ["Weilimdorf Löwen-Markt", 45.0, 0], ["Wilhelm-Geiger-Platz", 50.0, 0]]:
+		var at := maxf(u[v[0]] - v[1], 1.0)
+		var tn := sim.in_tunnel(at - 3.0)
+		world.tun = 1.0 if tn else 0.0
+		if walk:
+			world.update(0.0, sim.path.pos(at), tn)
+			cam.global_position = sim.path.pos(at) + Vector3.UP * 3.0
+			cam.look_at(sim.path.pos(at + 60.0) + Vector3.UP * 2.0)
+		else:
+			sim.s = at
+			cam_mode = v[2]
+			refresh(0.0)
+			_show_trains(0.0)
+		for k in 2: await get_tree().process_frame
+	sim.s = s0
+	cam_mode = 0
+	world.tun = 1.0 if sim.in_tunnel((walk.u if walk else s0) - 3.0) else 0.0
+	if not walk: refresh(0.0)
+	running = true
 
 # ---------------------------------------------------------------- Spielstart
 func start(view := -1) -> void:
@@ -501,7 +530,7 @@ func _lever(d: float) -> void:
 
 func _set_pause(p: bool) -> void:
 	paused = p
-	if Touch.on: OS.low_processor_usage_mode = p       # in der Pause Strom sparen
+	if Touch.on: Engine.max_fps = 20 if p else _fps       # in der Pause Strom sparen
 	AudioServer.set_bus_mute(0, p)
 
 func _notification(what: int) -> void:
@@ -524,6 +553,7 @@ func _back() -> void:
 var _q := 0              # Stufe der Selbstregelung, 0 = volle Aufloesung
 var _qt := -4.0
 var _qn := 0
+var _fps := 60
 
 ## Aufloesung der 3D-Ansicht und Sichtweite. Stufe 0 bis 4: immer sparsamer
 func _quality(q: int) -> void:
@@ -537,7 +567,8 @@ func _quality(q: int) -> void:
 	if not Touch.on: return
 	var h := float(mini(get_window().size.x, get_window().size.y))
 	vp.scaling_3d_scale = clampf([1080.0, 760.0, 560.0][opt.gfx] / maxf(h, 1.0), 0.3, 1.0) * [1.0, 0.85, 0.72, 0.72, 0.62][q]
-	Engine.max_fps = 60 if opt.fps == 1 else 30
+	_fps = 60 if opt.fps == 1 else 30
+	Engine.max_fps = _fps
 
 ## Reicht die Leistung nicht, Bildschaerfe und Sichtweite stufenweise senken
 func _regulate(dt: float) -> void:
@@ -546,11 +577,12 @@ func _regulate(dt: float) -> void:
 	if _qt < 0.0: return
 	_qn += 1
 	if _qt < 3.0: return
-	var want := minf(Engine.max_fps, 45.0) * 0.92 if opt.fps == 1 else 27.0
+	var want := minf(_fps, 45.0) * 0.92
 	if _qn / _qt < want and not args.has("shot"):
 		if _q < 4: _quality(_q + 1)
 		else:
-			Engine.max_fps = 30       # gleichmaessige 30 sind angenehmer als schwankende 35
+			_fps = 30       # gleichmaessige 30 sind angenehmer als schwankende 35
+			Engine.max_fps = _fps
 			_qt = -30.0
 			_qn = 0
 	else:
