@@ -21,7 +21,7 @@ Nötig ist eine Grafikkarte mit OpenGL 3.3. Läuft es ruckelig: im Hauptmenü *G
    Play Protect warnt, weil die App nicht aus dem Play Store kommt.
 
 Nötig sind Android 7.0 oder neuer und OpenGL ES 3.0. Die App verlangt keine Berechtigungen und öffnet keine Netzwerkverbindung.
-Auf iPhone und iPad läuft eine APK nicht. Ruckelt es: *Einstellungen → Grafik → Niedrig*; Bildschärfe und Sichtweite senkt das Spiel bei Bedarf auch selbst.
+Geprüft ist die App im Android-11-Emulator, nicht auf echten Geräten. Auf iPhone und iPad läuft eine APK nicht. Ruckelt es: *Einstellungen → Grafik → Niedrig*; Bildschärfe und Sichtweite senkt das Spiel bei Bedarf auch selbst.
 
 **Fahren mit dem Finger** (Querformat)
 
